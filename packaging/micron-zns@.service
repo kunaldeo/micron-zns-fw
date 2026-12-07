@@ -1,0 +1,17 @@
+[Unit]
+Description=Micron G0ZZ0008 ZNS Firmware Loader & SLC WAL Recovery (%i)
+Documentation=https://github.com/kunaldeo/micron-zns-fw
+DefaultDependencies=no
+After=systemd-udevd.service
+Before=local-fs-pre.target local-fs.target
+ConditionPathExists=/dev/%i
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120
+ExecStart=/usr/bin/flock -n /run/micron-zns-%i.lock /usr/lib/micron-zns/micron-zns-boot /dev/%i
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

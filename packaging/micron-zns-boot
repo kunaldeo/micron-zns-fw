@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LIBDIR="/usr/lib/micron-zns"
+LOADER="${LIBDIR}/load_zns_stage1.py"
+BIN="${LIBDIR}/zns_stage1.bin"
+ELF="${LIBDIR}/zns_stage1.elf"
+
+boot_one() {
+    local dev="$1"
+    local ctrl
+    ctrl="$(basename "$dev")"
+    local sys="/sys/class/nvme/${ctrl}"
+
+    [ -e "$dev" ] || return 0
+    [ -f "${sys}/firmware_rev" ] || return 0
+    local fw state
+    fw="$(tr -d ' \n' < "${sys}/firmware_rev")"
+    state="$(tr -d ' \n' < "${sys}/state")"
+    [ "$fw" = "G0ZZ0008" ] || return 0
+    if [ "$state" != "live" ]; then
+        echo "micron-zns: ${dev} state=${state} (skipping; cold power cycle required)" >&2
+        return 1
+    fi
+
+    # Delegate to idempotent `ensure` mode (verifies hooks + init_done + nand_mode + recovery_ready).
+    # Never resets or reloads an already-live controller; recovers in ~2-3s after cold boot or S3!
+    exec python3 "$LOADER" ensure --device "$dev" --bin "$BIN" --elf "$ELF"
+}
+
+if [ "${1:-}" = "--all" ]; then
+    for sys in /sys/class/nvme/nvme*; do
+        [ -d "$sys" ] || continue
+        ctrl="$(basename "$sys")"
+        fw="$(tr -d ' \n' < "${sys}/firmware_rev" 2>/dev/null || true)"
+        [ "$fw" = "G0ZZ0008" ] || continue
+        /usr/bin/flock -n "/run/micron-zns-${ctrl}.lock" "$0" "/dev/${ctrl}" || true
+    done
+    exit 0
+fi
+
+[ $# -ge 1 ] || { echo "Usage: $0 </dev/nvmeX | --all>" >&2; exit 2; }
+boot_one "$1"

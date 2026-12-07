@@ -1,0 +1,11 @@
+build/
+tools/arc/
+__pycache__/
+*.pyc
+*.pyo
+*.o
+*.elf
+*.bin
+*.ubi
+*.dmp
+probe-out*/

@@ -1,0 +1,40 @@
+pkgname=micron-zns
+pkgver=0.11.0
+pkgrel=1
+pkgdesc="Volatile ARC HS38 ZNS runtime, persisted ZMAP, SLC WAL recovery, and SMART support for Micron G0ZZ0008 SSDs"
+arch=('x86_64')
+url="https://github.com/kunaldeo/micron-zns-fw"
+license=('MIT')
+depends=('python' 'nvme-cli' 'util-linux' 'btrfs-progs')
+optdepends=('xfsprogs: Native Linux 7.2 Zoned XFS support' 'smartmontools: SMART health monitoring via smartctl')
+options=('!strip' '!debug')
+source=()
+
+package() {
+    local root="${startdir}/.."
+
+    install -d "${pkgdir}/usr/lib/micron-zns"
+    install -m 0644 "${root}/build/zns_stage1.bin" "${pkgdir}/usr/lib/micron-zns/"
+    install -m 0644 "${root}/build/zns_stage1.elf" "${pkgdir}/usr/lib/micron-zns/"
+    install -m 0644 "${root}/build/zns_hs2.bin"    "${pkgdir}/usr/lib/micron-zns/"
+    install -m 0644 "${root}/build/zns_hs3.bin"    "${pkgdir}/usr/lib/micron-zns/"
+    install -m 0644 "${root}/build/zns_em1.bin"    "${pkgdir}/usr/lib/micron-zns/"
+    install -m 0644 "${root}/build/zns_hs1.bin"    "${pkgdir}/usr/lib/micron-zns/"
+    install -m 0755 "${root}/scripts/load_zns_stage1.py" "${pkgdir}/usr/lib/micron-zns/"
+    install -m 0755 "${root}/packaging/micron-zns-boot"  "${pkgdir}/usr/lib/micron-zns/"
+
+    install -d "${pkgdir}/usr/bin"
+    cat > "${pkgdir}/usr/bin/micron-zns" <<'EOF'
+#!/usr/bin/env bash
+exec python3 /usr/lib/micron-zns/load_zns_stage1.py \
+    --bin /usr/lib/micron-zns/zns_stage1.bin \
+    --elf /usr/lib/micron-zns/zns_stage1.elf "$@"
+EOF
+    chmod 0755 "${pkgdir}/usr/bin/micron-zns"
+
+    install -Dm 0644 "${root}/packaging/99-micron-zns.rules"       "${pkgdir}/usr/lib/udev/rules.d/99-micron-zns.rules"
+    install -Dm 0644 "${root}/packaging/micron-zns@.service"       "${pkgdir}/usr/lib/systemd/system/micron-zns@.service"
+    install -Dm 0644 "${root}/packaging/micron-zns-resume.service" "${pkgdir}/usr/lib/systemd/system/micron-zns-resume.service"
+    install -Dm 0644 "${root}/packaging/micron-zns-scrub.service"  "${pkgdir}/usr/lib/systemd/system/micron-zns-scrub.service"
+    install -Dm 0644 "${root}/packaging/micron-zns-scrub.timer"    "${pkgdir}/usr/lib/systemd/system/micron-zns-scrub.timer"
+}

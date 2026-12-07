@@ -1,0 +1,4 @@
+# Automatically initialize and attach Micron G0ZZ0008 ZNS drives on boot / PCI rescan.
+# Uses ACTION=="add" on the controller (nvmeX); micron-zns-boot is idempotent and guards
+# against re-entry with flock + live init_done/nand_mode check so `nvme reset` never loops.
+ACTION=="add", SUBSYSTEM=="nvme", KERNEL=="nvme[0-9]*", ATTRS{firmware_rev}=="G0ZZ0008", TAG+="systemd", ENV{SYSTEMD_WANTS}+="micron-zns@%k.service"

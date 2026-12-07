@@ -1,0 +1,13 @@
+[Unit]
+Description=Micron G0ZZ0008 ZNS Post-Suspend Recovery
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120
+ExecStart=/usr/lib/micron-zns/micron-zns-boot --all
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
