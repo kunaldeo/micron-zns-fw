@@ -1,5 +1,5 @@
 [Unit]
-Description=Weekly Btrfs Scrub Timer for Micron G0ZZ0008 ZNS
+Description=Weekly XFS Scrub Timer for Micron G0ZZ0008 ZNS
 
 [Timer]
 OnCalendar=weekly

@@ -279,7 +279,7 @@ uint32_t zns_hs1_entry(uint32_t a0, uint32_t a1) {
                 if (pend[match].is_wr && pend[match].self_alloc && ci < 8u) {
                     hs1_free_arr(0xa305007cu, (const uint16_t *)(HS1_WR_PRIV_ADDR + (ci << 6)), nlb_m);
                 }
-                uint32_t dst_lo = (pend[match].is_wr && ci < 8u && (uint32_t)(cpst->q_tail - cpst->q_head) < 8u)
+                uint32_t dst_lo = (pend[match].is_wr && f < 6u && ci < 8u && (uint32_t)(cpst->q_tail - cpst->q_head) < 8u)
                     ? mmio_r(HS1_CP_JOBS_ADDR + ci * 96u) : 0u;
                 if (dst_lo != 0u) {
                     struct hs1_cp_qent *qe = &cpst->q[cpst->q_tail & 7u];
@@ -434,6 +434,8 @@ uint32_t zns_hs1_entry(uint32_t a0, uint32_t a1) {
                     mmio_w(base + 12u, (slot_id << 15) | 0x20u);
                     mmio_w(base + 16u, (k == 0u) ? nlb_s : 0u);
                 }
+                (void)mmio_r(0xa2300000u + (uint32_t)wbds[nlb_s - 1u] * 20u + 16u);
+                __asm__ volatile ("dsync" ::: "memory");
                 dw3 = (dw3 & 0xFFFF0000u) | (uint32_t)wbds[0];
             }
             pend[pslot].slot_id    = (uint16_t)slot_id;

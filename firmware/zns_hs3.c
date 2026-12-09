@@ -306,6 +306,7 @@ static uint32_t hs3_fast_submit_one(uint32_t *desc, uint32_t ctx, uint32_t ch) {
         bd_dst[cw] = (uint16_t)bd;
         p0_dst[cw] = (uint16_t)bid;
     }
+    (void)mmio_r(0xa2300000u + (uint32_t)bd_dst[3] * 20u, 16);
     __asm__ volatile ("dsync" ::: "memory");
     uint32_t d0 = desc[0], d1 = desc[1], d2 = desc[2], d3 = desc[3], d4 = desc[4];
     sdesc[0] = d0; sdesc[1] = d1; sdesc[2] = d2; sdesc[3] = d3; sdesc[4] = d4;

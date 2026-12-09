@@ -459,6 +459,8 @@ static __attribute__((noinline)) void hs2_send_sdesc(uint32_t req_id, uint32_t t
     uint32_t ts; __asm__ volatile ("lr %0, [0x21]" : "=r"(ts) :: "memory");
     if (k > 0u) ((volatile uint32_t *)BATCH_STATS_ADDR)[77] += (ts - HS2_TMARK_ADDR[tag]);
     HS2_TMARK_ADDR[tag] = ts;
+    uint32_t last_bd = ((volatile uint32_t *)sdesc)[10] >> 16;
+    if (last_bd < 6144u) (void)hs2_mmio_r(0xa2300000u + last_bd * 20u + 16u);
     __asm__ volatile ("dsync" ::: "memory");
     HS2_SEND_IPC(0x56au, sdesc, 0x34u);
     HS2_INC_OUTSTANDING();
@@ -1015,6 +1017,7 @@ static uint16_t hs2_submit_mp4_wl(uint32_t die_id, uint32_t npg_base, const uint
             );
         }
     }
+    if (!dma_err) (void)hs2_mmio_r(0xa2300000u + (uint32_t)bds[63] * 20u + 16u);
     __asm__ volatile ("dsync" ::: "memory");
     uint32_t t_dma1;
     __asm__ volatile ("lr %0, [0x21]" : "=r"(t_dma1) :: "memory");
@@ -1269,6 +1272,7 @@ static uint16_t hs2_submit_mp4_slc(uint32_t die_id, uint32_t npg, const uint16_t
     srec[2] = 0x534C4334u;
     *(uint8_t *)(srec + 1) = (uint8_t)HS2_CB_CLASS;
     srec[0] = (uint32_t)sdesc;
+    (void)hs2_mmio_r(0xa2300000u + (uint32_t)bds[15] * 20u + 16u);
     __asm__ volatile ("dsync" ::: "memory");
     HS2_SEND_IPC(0x56au, (uint32_t)sdesc, 0x34u);
     HS2_INC_OUTSTANDING();

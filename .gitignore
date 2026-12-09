@@ -1,5 +1,5 @@
 build/
-tools/arc/
+tools/arc
 __pycache__/
 *.pyc
 *.pyo

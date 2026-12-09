@@ -1,11 +1,11 @@
 [Unit]
-Description=Weekly Btrfs Scrub for Micron G0ZZ0008 ZNS QLC Retention Health
+Description=Weekly XFS Scrub for Micron G0ZZ0008 ZNS QLC Retention Health
 ConditionPathIsMountPoint=/mnt/micron-zns
 
 [Service]
 Type=oneshot
 Nice=19
 IOSchedulingClass=idle
-ExecStart=/usr/bin/btrfs scrub start -Bd /mnt/micron-zns
+ExecStart=/usr/bin/xfs_scrub -b -k -n -x -T /mnt/micron-zns
 StandardOutput=journal
 StandardError=journal

@@ -5,8 +5,8 @@ pkgdesc="Volatile ARC HS38 ZNS runtime, persisted ZMAP, SLC WAL recovery, and SM
 arch=('x86_64')
 url="https://github.com/kunaldeo/micron-zns-fw"
 license=('MIT')
-depends=('python' 'nvme-cli' 'util-linux' 'btrfs-progs')
-optdepends=('xfsprogs: Native Linux 7.2 Zoned XFS support' 'smartmontools: SMART health monitoring via smartctl')
+depends=('python' 'nvme-cli' 'util-linux' 'xfsprogs')
+optdepends=('smartmontools: SMART health monitoring via smartctl' 'btrfs-progs: Optional Zoned Btrfs support')
 options=('!strip' '!debug')
 source=()
 

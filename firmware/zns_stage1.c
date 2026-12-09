@@ -985,6 +985,7 @@ static volatile uint16_t g_open_buf_bmp;
 static volatile uint16_t g_p6_oz_dirty_bm;
 static volatile uint32_t g_active_zones;
 static volatile uint32_t g_open_zones;
+static volatile uint16_t g_p6_bg_wr_err;
 static volatile uint32_t g_nand_reply_msg;
 static volatile uint32_t g_nand_reply_owned;
 static volatile uint64_t g_rd_slba;
@@ -2551,6 +2552,7 @@ static int zns_host_dma_alloc_0copy(uint32_t slot_id, uint32_t nbytes, struct p6
         if (is_owned && n_att < 32u) owned_bm |= (1u << n_att);
         n_att++;
     }
+    if (n_att > 0u) (void)mmio_read32(0xa2300000u + (uint32_t)(*(uint32_t *)(*(uint32_t *)(l_dat + 0u) + 8u) & 0xFFFFu) * 20u + 16u);
     __asm__ volatile ("dsync" ::: "memory");
     *(uint16_t *)(rec + 0x26u) = err_out;
     return 1;
@@ -2654,6 +2656,7 @@ static __attribute__((noinline)) uint32_t zns_try_submit_hs1_dma(struct p6_rd_ct
     uint32_t slba_lo = (uint32_t)(rc->slba & 0xFFFFFFFFu);
     uint32_t slba_hi = (uint32_t)(rc->slba >> 32);
     uint16_t head_bd = rc->lba_bids[0];
+    uint32_t last_bd = head_bd;
     for (uint32_t k = 0u; k < nlb; k++) {
         uint32_t cur     = rc->lba_bids[k];
         uint32_t next_bd = (k + 1u < nlb) ? (uint32_t)rc->lba_bids[k + 1u] : 0xFFFFu;
@@ -2661,7 +2664,9 @@ static __attribute__((noinline)) uint32_t zns_try_submit_hs1_dma(struct p6_rd_ct
         mmio_w(base, 8, (next_bd << 16) | (uint32_t)rc->lba_p0[k]);
         if (k == 0u) mmio_w(base, 16, nlb);
         rc->lba_bids[k] = 0xFFFFu;
+        last_bd = cur;
     }
+    (void)mmio_r(0xa2300000u + last_bd * 20u, 8);
     uint32_t fr  = HS1_FAST_RING_ADDR;
     uint32_t sqa = fr + 16u + ((sp & HS1_RING_MASK) << 4);
     mmio_w(sqa, 0,  slba_lo);
@@ -3373,9 +3378,9 @@ static void p6_pump_hs2_writes(void) {
                 if (z >= ZNS_NUM_ZONES || oz->err_st != 0u) continue;
                 uint32_t w_start, w_lim;
                 if (pass == 0u) {
-                    uint64_t end_lba = (uint64_t)(z + 1u) << ZNS_ZONE_SHIFT;
-                    int closing = (oz->alloc_wp >= end_lba && oz->staged_wl >= (ZNS_ZONE_LBAS >> 6)) ? 1 : 0;
-                    uint32_t fine_tgt = compute_fine_target(oz->fine_end, oz->foggy_end, closing);
+                    /* Only drain the final 4-WL tail once foggy_end reaches ZNS_ZONE_SWLS (65536);
+                     * checking staged_wl allowed Pass-2 Fine on wl=678 before wl=682 finished Foggy. */
+                    uint32_t fine_tgt = compute_fine_target(oz->fine_end, oz->foggy_end, 0);
                     while (oz->fine_sub < oz->fine_end) {
                         uint32_t fb = oz->fine_sub & 511u;
                         oz->fine_sub_bm[fb >> 5] &= ~(1u << (fb & 31u));
@@ -3468,9 +3473,7 @@ static void p6_pump_hs2_writes(void) {
             uint32_t z = oz->z;
             if (z < ZNS_NUM_ZONES && oz->err_st == 0u) {
                 if (oz->foggy_sub < oz->staged_wl) continue;
-                uint64_t end_lba = (uint64_t)(z + 1u) << ZNS_ZONE_SHIFT;
-                int closing = (oz->alloc_wp >= end_lba && oz->staged_wl >= (ZNS_ZONE_LBAS >> 6)) ? 1 : 0;
-                uint32_t ftgt = compute_fine_target(oz->fine_end, oz->foggy_end, closing);
+                uint32_t ftgt = compute_fine_target(oz->fine_end, oz->foggy_end, 0);
                 uint32_t fs   = (oz->fine_sub < oz->fine_end) ? oz->fine_end : oz->fine_sub;
                 while (fs < ftgt && !is_qlc_2pass_npg(rel_wl_to_npg(fs))) fs++;
                 if (fs >= ftgt) g_p6_oz_dirty_bm &= (uint16_t)~(1u << i);
@@ -3595,6 +3598,11 @@ static void p6_wr_dma_done_cb(uint32_t unused_r0, uint32_t slot_id) {
             oz->foggy_unsub_cnt++;
             g_wl_staged_cnt++;
             g_p6_oz_dirty_bm |= (uint16_t)(1u << bidx);
+            if (pr->acc_slot < PRE_BID_SLOTS) {
+                zc_slot_free_bids_n(pr->acc_slot, pr->acc_cnt);
+                if (g_zc_retained_wls > 0u) g_zc_retained_wls--;
+                pr->acc_slot = 0xFFu; pr->acc_wl = 0xFFFFFFFFu; pr->acc_cnt = 0u;
+            }
         }
         i += take;
     }
@@ -4227,9 +4235,9 @@ static void p6_on_trim_done(uint16_t st, uint8_t gen) {
     } else if (rp->retry_st == 5u) {
         if (st == 0xFFF9u || st == 0xFFFAu) {
             rp->retry_st = 6u; /* retry baseline restore */
-        } else if (g_p6_rd_retry_err == 0xFF02u && rp->retry_step <= RD_TRIM_STEPS) {
-            if (st == 0u) rd_trim_set(tk, 0u);
-            /* Trim ladder exhausted & baseline restored: escalate to bounded EM1 r5=1 (Tables 0..8) */
+        } else if (st == 0u && g_p6_rd_retry_err == 0xFF02u && rp->retry_step <= RD_TRIM_STEPS) {
+            rd_trim_set(tk, 0u);
+            /* Trim ladder exhausted & baseline confirmed restored: escalate to bounded EM1 r5=1 (Tables 0..8) */
             rp->retry_step = RD_TRIM_STEPS + 1u;
             rp->retry_st   = 8u;
         } else {
@@ -4271,7 +4279,11 @@ static __attribute__((noinline)) void p6_on_hs2_done(uint16_t st, uint8_t gen, u
     if (oz->in_flight > 0u) oz->in_flight--;
     g_p6_oz_dirty_bm |= (uint16_t)(1u << bidx);
     if (st != 0u) {
+        volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
+        mb->nand_err_cnt++;
+        if (mb->nand_first_err_st == 0u) mb->nand_first_err_st = st;
         if (oz->err_st == 0u) oz->err_st = st;
+        if (g_p6_bg_wr_err == 0u) g_p6_bg_wr_err = st;
         p6_zc_reset(bidx);
     }
 
@@ -4627,11 +4639,16 @@ static void wal_step(void) {
             if (valid < 4u) {
                 dma16k = WAL_STAGE_BUF + (wave << 14);
                 for (uint32_t k = 0u; k < valid; k++) {
-                    hw_dma_copy_len(dma16k + (k << 12), src16k + (k << 12), 4096u, 0u);
+                    if (!hw_dma_copy_len(dma16k + (k << 12), src16k + (k << 12), 4096u, 0u)) {
+                        memcopy((void *)(dma16k + (k << 12)), (const void *)(src16k + (k << 12)), 4096u);
+                    }
                 }
                 for (uint32_t k = valid; k < 4u; k++) {
-                    hw_dma_copy_len(dma16k + (k << 12), ZERO_PAGE_ADDR, 4096u, 0u);
+                    if (!hw_dma_copy_len(dma16k + (k << 12), ZERO_PAGE_ADDR, 4096u, 0u)) {
+                        memzero((void *)(dma16k + (k << 12)), 4096u);
+                    }
                 }
+                __asm__ volatile ("dsync" ::: "memory");
             }
             uint32_t wslot = g_wal.cur_slot++;
             uint32_t ridx  = mf->n_data_refs++;
@@ -7699,6 +7716,11 @@ static int handle_read(uint32_t *sqe, uint32_t slot_id) {
 }
 
 static int handle_flush(uint32_t slot_id) {
+    if (g_p6_bg_wr_err != 0u) {
+        g_p6_bg_wr_err = 0u;
+        zns_fail_slot_one(slot_id, g_cur_is_q2, NVME_SC_WRITE_FAULT);
+        return 0;
+    }
     if (wal_commit_start(slot_id, g_cur_is_q2, 0)) return 1;
     zns_complete_slot(slot_id, g_cur_is_q2);
     return 0;
