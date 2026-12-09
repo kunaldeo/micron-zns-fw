@@ -34,7 +34,7 @@ HS1_BIN := $(BUILD_DIR)/zns_hs1.bin
 
 TOOLCHAIN_URL := https://github.com/foss-for-mips-arc-processors/toolchain/releases/download/arc-2026.09-release/arc_gnu_2026.09_prebuilt_elf32_le_linux_install.tar.xz
 
-.PHONY: all clean check symbols install-toolchain
+.PHONY: all clean check symbols test-build install-toolchain
 
 all: $(BIN) $(HS3_BIN) $(HS2_BIN) $(EM1_BIN) $(HS1_BIN)
 $(BUILD_DIR):
@@ -83,8 +83,11 @@ $(HS1_BIN): $(HS1_ELF)
 symbols: $(ELF)
 	$(NM) -n $(ELF) | grep -E '_post_cqe_hook|_post_cqe_dw1_hook|_get_log_page_lookup|_init_hw_ns1_entry|_poll_rings_entry|_unhook_entry|_aux_kick_entry|zns_io_dispatch|zns_q2_io_handler|zns_ipc294_|_text_end|__bss_'
 
-check: $(BIN) $(HS3_BIN) $(HS2_BIN) $(EM1_BIN) $(HS1_BIN) symbols
-	python3 -m py_compile scripts/load_zns_stage1.py
+test-build: tests/zns_qual.c | $(BUILD_DIR)
+	gcc -O3 -Wall -Wextra -Werror -pthread tests/zns_qual.c -o $(BUILD_DIR)/zns_qual
+
+check: $(BIN) $(HS3_BIN) $(HS2_BIN) $(EM1_BIN) $(HS1_BIN) test-build symbols
+	python3 -m py_compile scripts/load_zns_stage1.py tests/test_conformance.py tests/test_spor.py tests/run_suite.py
 	python3 -c 'import sys; sys.path.insert(0, "scripts"); import load_zns_stage1 as L; syms = L.load_elf_symbols("$(ELF)"); req = ("_post_cqe_hook", "_post_cqe_dw1_hook", "_init_hw_ns1_entry", "_get_log_page_lookup", "_poll_rings_entry", "_unhook_entry", "_aux_kick_entry", "zns_q2_io_handler", "zns_ipc294_set_msg", "zns_ipc294_signal", "_text_end", "__bss_start", "__bss_end"); code = open("$(BIN)", "rb").read(); pad = len(code) + ((4 - len(code) % 4) % 4); assert pad == syms["_text_end"] - L.CODE_BASE <= L.HS0_ARENA_SIZE, (pad, syms["_text_end"] - L.CODE_BASE); assert 0x1006A000 <= syms["__bss_start"] <= syms["__bss_end"] <= 0x10070000, (hex(syms["__bss_start"]), hex(syms["__bss_end"])); hs3 = open("$(HS3_BIN)", "rb").read(); hs2 = open("$(HS2_BIN)", "rb").read(); em1 = open("$(EM1_BIN)", "rb").read(); hs1 = open("$(HS1_BIN)", "rb").read(); assert 0 < len(hs3) <= L.HS3_ARENA_SIZE and 0 < len(hs2) <= L.HS2_ARENA_SIZE and 0 < len(em1) <= L.EM1_ARENA_SIZE and 0 < len(hs1) <= L.HS1_ARENA_SIZE, (len(hs3), len(hs2), len(em1), len(hs1)); print("Verified 5-core SRAM+DRAM layout:", {s: hex(syms[s]) for s in req}, "hs3:", len(hs3), "hs2:", len(hs2), "em1:", len(em1), "hs1:", len(hs1))'
 
 install-toolchain:

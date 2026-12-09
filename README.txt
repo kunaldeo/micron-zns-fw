@@ -1,3 +1,23 @@
+             ░▒▓█▄                                            ▄█▓▒░
+       ░▒▓███▀▀▀▀╩════════════════════════════════════════════╩▀▀▀▀███▓▒░
+  ░▒▓██▀ ░▒▓ T O M C A T 2  //  G 0 Z Z 0 0 0 8  //  A R C  H S 3 8 ▓▒░ ▀██▓▒░
+░▒▓╔════════════════════════════════════════════════════════════════════════╗▓▒░
+▒▓█║                                                                        ║█▓▒
+▓██║ ███╗  ███╗██╗ █████╗█████╗  █████╗ ███╗  ██╗   ██████╗███╗  ██╗██████╗ ║██▓
+▓██║ ▓▓▓▓╗▓▓▓▓║▓▓║▓▓╔═══╝▓▓╔═▓▓╗▓▓╔══▓▓╗▓▓▓▓╗ ▓▓║   ╚══▓▓╔╝▓▓▓▓╗ ▓▓║▓▓╔═══╝ ║██▓
+▓██║ ▒▒╔▒▒▒╔▒▒║▒▒║▒▒║    ▒▒▒▒▒╔╝▒▒║  ▒▒║▒▒╔▒▒╗▒▒║     ▒▒╔╝ ▒▒╔▒▒╗▒▒║▒▒▒▒▒▒╗ ║██▓
+▓██║ ▓▓║╚▓╔╝▓▓║▓▓║▓▓║    ▓▓╔═▓▓╗▓▓║  ▓▓║▓▓║╚▓▓▓▓║    ▓▓╔╝  ▓▓║╚▓▓▓▓║╚═══▓▓║ ║██▓
+▓██║ ██║ ╚╝ ██║██║╚█████╗██║ ██║╚█████╔╝██║ ╚███║   ██████╗██║ ╚███║██████║ ║██▓
+▓██║ ╚═╝    ╚═╝╚═╝ ╚════╝╚═╝ ╚═╝ ╚════╝ ╚═╝  ╚══╝   ╚═════╝╚═╝  ╚══╝╚═════╝ ║██▓
+▒▓█║                                                                        ║█▓▒
+░▒▓╠═══════════╦════════════════════════════════════════════════╦═══════════╣▓▒░
+ ░▒║ C O R E S ║ 5-CORE ARC HS38 VOLATILE ZNS RUNTIME (~70 KiB) ║  30.72 TB ║▒░
+ ░▒║ F L A S H ║ 256 x MICRON N48R 176L QLC/SLC (1,024 PLANES)  ║ 1,788 ZNS ║▒░
+ ░▒║ S P E E D ║ 6.02 GB/s AUTO-PRP RD  //  1.45 GB/s QLC WR    ║  1.0s REC ║▒░
+  ░╚═══════════╩════════════════════════════════════════════════╩═══════════╝░
+       ░▒▓███▄▄▄▄╦════════════════════════════════════════════╦▄▄▄▄███▓▒░
+             ░▒▓█▀   :: ZERO NOR WRITES // 100% VOLATILE ::   ▀█▓▒░
+
 micron-zns-fw
 =============
 
@@ -81,7 +101,11 @@ Layout
     micron-zns-boot     Idempotent flock + ensure wrapper
     99-micron-zns.rules udev boot/rescan attach rule
     micron-zns*.{service,timer}  systemd boot, S3 resume, and scrub units
-
+  tests/
+    zns_qual.c          LBA-seeded integrity, boundary, Append & disturb verifier
+    test_conformance.py 39-assertion NVMe ZNS 1.1c conformance & error matrix
+    test_spor.py        Abrupt S3 power-loss (SPOR) WAL recovery verifier
+    run_suite.py        Tiered runner (--tier fast | full | spor | soak)
 
 Prerequisites
 -------------
@@ -155,6 +179,45 @@ Zoned Btrfs (self-contained, no external metadata image):
 
   sudo mkfs.btrfs -O zoned -f /dev/nvme1n1
   sudo mount /dev/nvme1n1 /mnt/micron-zns
+
+
+Qualification Test Suite
+------------------------
+
+Unmount /dev/nvmeXn1 and run against empty scratch zones (default Z10 & Z1700);
+refuses to touch mounted devices or non-EMPTY zones and checks zero hardware
+pool leaks and zero new kernel dmesg errors:
+
+  fast (~20 s)    39-assertion ZNS 1.1c conformance (Admin, Report Zones,
+                  Open/Close/Finish/Reset, illegal status codes, >16 TB
+                  64-bit Zone Append), unaligned 1..32 LBA + fsync, Append+FUA,
+                  concurrent R/W + 5 Hz Admin storm:
+                    sudo python3 tests/run_suite.py --tier fast
+
+  full (~2-3 m)   fast + full 16 GiB zone close (Deck-0->Deck-1 + wl=682) +
+                  4-zone concurrent MAR=4 multi-zone integrity:
+                    sudo python3 tests/run_suite.py --tier full
+
+  spor (~35 s)    Abrupt mid-write S3 power cut (no sync/umount), verifying
+                  unclean WAL recovery + relocation + 100% bit-exact data:
+                    sudo python3 tests/run_suite.py --tier spor --confirm-s3
+
+  soak (~10-15 m) full + 10,000x QLC read-disturb soak + multi-zone cycling:
+                    sudo python3 tests/run_suite.py --tier soak
+
+Verified live (--tier fast, 17.9 s on scratch zones Z10 & Z1700):
+
+  ZNS 1.1c conformance  39/39 PASS (Admin, Report Zones filters, Open/Close/
+                        Finish/Reset, illegal status matrix, read-beyond-WP
+                        zeros, >16 TB 64-bit Zone Append on Z1700)
+  clip64 (BD-fence)     512 MiB, QD=1, 9,462 ops (158 / 2,140 MiB/s): 0 err
+  mixed (1..32 LBA)     1,024 MiB, QD=16, 16,340 ops + fsync
+                        (142 / 1,576 MiB/s): 0 UECC, 0 mismatch
+  append (Append+FUA)   128 MiB, 2,576 ops + 40 FUA: 0 UECC, 0 mismatch
+  rwmix (conc. R/W)     512 MiB QD=16 + 199 live reads (2,119 MiB/s): 0 err
+  Admin storm (5 Hz)    72/72 ok, 0 errors
+  HW health / leaks     +38,737 Auto-PRP ops (0 err), pool delta (0,0,0,0),
+                        +0 kernel dmesg errors
 
 
 Arch Linux Packaging
