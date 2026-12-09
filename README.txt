@@ -7,12 +7,12 @@ controller: 4 x ARC HS38 + 8 x EM1 channel cores, 2 GiB LPDDR4, hardware
 APEX/HostDMA + LDPC, 256 Micron N48R 176-layer QLC/SLC dies / 1,024 planes).
 
 Factory G0ZZ0008 units ship without a customer FTL, boot with zero active or
-allocated namespaces, and expose no block device.  This runtime (~64 KiB
+allocated namespaces, and expose no block device.  This runtime (~70 KiB
 total across HS0/HS1/HS3/EM1/HS2) loads into controller RAM via NVMe vendor
 Admin 0xC1/0xC2, attaches a 30.72 TB (27.94 TiB) host-managed NVMe ZNS block
-(/dev/nvmeXn1), and exits.  All ZNS mapping, 96-die striping, Foggy/Fine QLC
-ordering, SLC write-ahead logging, read retry, and SMART run autonomously on
-the drive's own ARC cores with zero host FTL overhead.
+device (/dev/nvmeXn1), and exits.  All ZNS mapping, 96-die striping,
+Foggy/Fine QLC ordering, SLC write-ahead logging, read retry, and SMART run
+autonomously on the drive's own ARC cores with zero host FTL overhead.
 
 Nothing is written to boot NOR or firmware flash slots; a cold power cycle
 always returns the controller to stock G0ZZ0008.  User data, ZMAP v2, spare
@@ -41,14 +41,22 @@ Capabilities
 - Read retry:     12-step bimodal per-WLG read-offset trim ladder (HS2 0xAA)
                   with 4 KiB SRAM sticky per-(die,wlg,sp) cache and bounded
                   stock EM1 r5=1 fallback.
-- SMART:          Lock-free LID 0x02 / 0x06 (ASIC + PCB temps, spare pool,
-                  wear, 64-bit I/O counters); smartctl -a exits 0.
-- Measured speed: up to 6.02 GB/s (5,740 MiB/s with hashing) / 5.87 GB/s
-                  sustained 4 GiB 8-ch QLC reads via HS1 Auto-PRP + SRAM rings
-                  + --fast-nfc; 2.90 GB/s 256-die 4-plane SLC burst (bit-exact
-                  4-LUN verify); 450-623 MB/s raw 2-pass QLC write (~569 MB/s
-                  single-file cp+sync on Native Linux 7.2 Zoned XFS); ~1.1 s
-                  cold S3 recovery.
+- SMART/Thermal:  LID 0x02 / 0x06 with live non-blocking ASIC PVT ADC +
+                  live PCB I2C sensors, Composite=max(ASIC,PCB), 3-level
+                  closed-loop HCTM throttling (TMT1 72C / TMT2 77C / CRIT
+                  85C, 3C hysteresis), Warning/Critical temp timers, spare
+                  pool, wear, and 64-bit I/O counters; smartctl -a exits 0.
+- Measured speed: up to 6.02 GB/s (5.93 GB/s QD64 raw QLC; 1.80 GB/s cold
+                  buffered XFS read; 1.14 GB/s cold 4 GiB SHA-256) via HS1
+                  Auto-PRP + SRAM rings + default NO-07E0 fast NFC; 2.90 GB/s
+                  256-die 4-plane SLC burst; 1,446 MB/s sustained multi-zone
+                  unbuffered direct-to-QLC write (92% of 128-die Tomcat2 NFC
+                  hardware ceiling via EM1 early Pool-1/req_0..2 release +
+                  HS2 inline SRAM sdesc JIT + HS1 FIFO-3 Auto-PRP Write);
+                  922-935 MB/s single-file 4 GiB buffered+fsync (mc/cp) and
+                  877 MB/s direct+sync on Native Linux 7.2 Zoned XFS
+                  (mq-deadline); ~1.0 s cold S3 recovery (8 GiB bit-exact
+                  post-S3 SHA-256, 0 IOMMU faults, 0 HW pool leaks).
 
 
 Layout
@@ -60,10 +68,11 @@ Layout
   LICENSE               MIT license
   firmware/
     zns_stage1.{S,c,ld} HS0 ZNS scheduler, APEX burst DMA, AUX WAL/ZMAP, SMART
-    zns_hs1.{c,ld}      HS1 Auto-PRP PCIe Gen4 Read DMA worker (FIFO 2/6)
+    zns_hs1.{c,ld}      HS1 Auto-PRP PCIe Gen4 Read (FIFO 2) + Write (FIFO 3)
+                        + async DMAC CH 1 worker
     zns_hs3.{c,ld}      HS3 zero-MMIO grouped + 1-plane read handler (0x19)
-    zns_em1.{c,ld}      EM1 FIFO-7 Data-In Done early Pool-1 release hook
-    zns_hs2.{c,ld}      HS2 4-plane QLC/SLC program, SRAM batch ring, trims
+    zns_em1.{c,ld}      EM1 FIFO-7 Data-In Done early Pool-1 + req_0..2 hook
+    zns_hs2.{c,ld}      HS2 inline SRAM sdesc JIT 4-plane QLC/SLC + trims
   scripts/
     load_zns_stage1.py  Serial/FW-guarded 5-core loader and diagnostics CLI
   packaging/
@@ -103,10 +112,10 @@ existing zone metadata):
 
   sudo python3 scripts/load_zns_stage1.py load-rescan --nand --fresh-wal
 
-Normal cold boot or post-S3 recovery (~1.1 s ZMAP + WAL replay; add --fast-nfc
-for 6.0 GB/s 8-ch QLC reads):
+Normal cold boot or post-S3 recovery (~1.0 s ZMAP + WAL replay; NO-07E0 fast
+NFC enabled by default, pass --no-fast-nfc to disable):
 
-  sudo python3 scripts/load_zns_stage1.py load-rescan --nand --fast-nfc
+  sudo python3 scripts/load_zns_stage1.py load-rescan --nand
 
 Idempotent check (no-op if live and recovered; full cold recovery otherwise):
 

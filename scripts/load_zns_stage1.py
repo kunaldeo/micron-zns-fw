@@ -36,13 +36,13 @@ HS3_ARENA_SIZE  = 0xF00             # 3.75 KiB HS3 [0x2110D000..0x2110DF00)
 EM1_CODE_BASE   = 0x2110DF00
 EM1_ARENA_SIZE  = 0x100             # 256 B EM1 early Pool-1 release [0x2110DF00..0x2110E000)
 HS2_CODE_BASE   = 0x2110E000
-HS2_ARENA_SIZE  = 0x2800            # 10 KiB HS2 [0x2110E000..0x21110800), strictly below HS1 (0x21111500)
+HS2_ARENA_SIZE  = 0x3000            # 12 KiB HS2 [0x2110E000..0x21111000), strictly below HS1 (0x21111100)
 HS3_TBL_RD      = 0x20f9b4fc
 HS2_TBL_WR      = 0x20ec834c
 STOCK_HS3_RD    = struct.pack("<I", 0x20f9a190)
 STOCK_HS2_WR    = struct.pack("<I", 0x20ec58a0)
-HS1_CODE_BASE   = 0x21111500
-HS1_ARENA_SIZE  = 0x600             # 1.5 KiB HS1 [0x21111500..0x21111B00), strictly below stock 0x21111b5c
+HS1_CODE_BASE   = 0x21111100
+HS1_ARENA_SIZE  = 0xA00             # 2.5 KiB HS1 [0x21111100..0x21111B00), strictly below stock 0x21111b5c
 HS1_TBL_IDRM    = 0x20e99e2c
 STOCK_HS1_IDRM  = struct.pack("<I", 0x20e92818)
 HS1_RING_ADDR   = 0x4220E000
@@ -823,7 +823,7 @@ def verify_all_hooks(fd, syms, sn):
         ("FW_DL_JT",   ADMIN_JT_FW_DL,  struct.pack("<I", ADMIN_DEF_HNDL)),
         ("DCCM_ZSZE",  DCCM_ZSZE_ADDR,  struct.pack("<I", ZNS_ZONE_LBAS)),
         ("FE_HIF_13",  FE_HIF_13_ADDR,  struct.pack("<I", 0x80056079)),
-        ("FE_HIF_15",  FE_HIF_15_ADDR,  struct.pack("<III", 0x8005607d, 0, 0x3d)),
+        ("FE_HIF_15",  FE_HIF_15_ADDR,  struct.pack("<III", 0x80151e7d, 0, 0x60ff)),
         ("HS3_RD_TBL", HS3_TBL_RD,      struct.pack("<I", HS3_CODE_BASE)),
         ("HS2_WR_TBL", HS2_TBL_WR,      struct.pack("<I", HS2_CODE_BASE)),
     ]
@@ -905,14 +905,25 @@ def print_smart_status(fd):
     pcyc = int.from_bytes(b[112:128], "little")
     unsafe = int.from_bytes(b[144:160], "little")
     merr = int.from_bytes(b[160:176], "little")
-    t1_k, t2_k = struct.unpack_from("<HH", b, 200)
+    warn_m, crit_m, t1_k, t2_k = struct.unpack_from("<IIHH", b, 192)
+    tmt1_c, tmt2_c, tmt1_s, tmt2_s = struct.unpack_from("<IIII", b, 216)
+    th_extra = ""
+    try:
+        th = struct.unpack("<IiiiiiiIIIIIIIIIIiII", mem_read(fd, 0x4220C100, 80))
+        if th[0] == 0x5448524D:
+            lvl_s = ("OK", "TMT1", "TMT2", "CRIT")[min(th[7], 3)]
+            th_extra = (
+                f" | peak(ASIC={th[5]}C PCB={th[6]}C) thr={lvl_s} "
+                f"adc_ok={th[8]} to={th[9]} hctm=({tmt1_c}/{tmt1_s}s,{tmt2_c}/{tmt2_s}s) w/c={warn_m}m/{crit_m}m"
+            )
+    except Exception:
+        pass
     print(
         f"  NVMe SMART : crit=0x{crit:02x} temp={comp_k-273}C (ASIC={t1_k-273}C PCB={t2_k-273}C) "
         f"spare={avail_sp}% (thresh={sp_thresh}%) used={pct_used}% "
         f"rd={du_rd*512000/1e9:.3f}GB ({h_rd} cmds) wr={du_wr*512000/1e9:.3f}GB ({h_wr} cmds) "
-        f"pcyc={pcyc} unsafe={unsafe} media_err={merr}"
+        f"pcyc={pcyc} unsafe={unsafe} media_err={merr}{th_extra}"
     )
-
 
 EM1_P5_RECLAIM_ADDR = 0x20faa914
 # Combined 1-shot EM1 bootstrap stub (reclaims 1,088 dormant Pool-5 SRAM buffers once on cold boot
@@ -936,7 +947,7 @@ def reclaim_em1_pool5_and_expand_pool1(fd, elf_path):
     u45 = struct.unpack("<I", mem_read(fd, 0xa3040044, 4))[0]
     p5_before = (u45 >> 16) & 0x1FFF
     orig = mem_read(fd, EM1_P5_RECLAIM_ADDR, len(EM1_P5_RECLAIM_STUB))
-    if orig[:4] == b"\xec\x1c\x48\xb3":
+    if orig[:4] == b"\xec\x1c\x48\xb3" and p5_before > 256:
         try:
             mem_write(fd, 0x42210b40, b"\x00" * 32)
             mem_write(fd, 0x4221afc0, b"\x00" * 32)
@@ -953,20 +964,24 @@ def reclaim_em1_pool5_and_expand_pool1(fd, elf_path):
         u45_after = struct.unpack("<I", mem_read(fd, 0xa3040044, 4))[0]
         p5_after = (u45_after >> 16) & 0x1FFF
         reclaimed = max(0, p5_before - p5_after)
-        if all((a == 0x5708 or (CODE_BASE <= a < CODE_BASE + CODE_ARENA_SIZE)) for a in em1_acks):
-            mem_write(fd, 0x4221afe0, struct.pack("<I", 2))
-            em1_str = f"reclaimed={reclaimed} P5 bufs, early_p1=ON (8ch -> 0x{EM1_CODE_BASE:08x})"
+        if all((a == 0x5708 or (CODE_BASE <= a < CODE_BASE + CODE_ARENA_SIZE)) for a in em1_acks) or (p5_after <= 256 and all(a == 0 for a in em1_acks)):
+            mem_write(fd, 0x4221afe0, struct.pack("<I", 3))
+            em1_str = f"reclaimed={reclaimed} P5 bufs, early_p1+req02=ON (8ch -> 0x{EM1_CODE_BASE:08x})"
         else:
             mem_write(fd, 0x4221afe0, struct.pack("<I", 0))
             em1_str = f"reclaimed={reclaimed} P5 bufs, early_p1=OFF (acks={[hex(a) for a in em1_acks]})"
         print(f"     EM1 bootstrap: {em1_str}")
+    elif p5_before <= 256:
+        p5_after = p5_before
+        mem_write(fd, 0x4221afe0, struct.pack("<II", 3, EM1_CODE_BASE))
+        print(f"     EM1 bootstrap: already reclaimed (P5={p5_before}), early_p1+req02=ON (8ch -> 0x{EM1_CODE_BASE:08x})")
     else:
         p5_after = p5_before
         print(f"[4c] Skipping EM1 bootstrap (unexpected prologue @ 0x{EM1_P5_RECLAIM_ADDR:08x}: {orig[:4].hex()})")
     if p5_after <= 256:
         cur = struct.unpack("<I", mem_read(fd, 0xa304000c, 4))[0]
-        mem_write(fd, 0xa304000c, struct.pack("<I", (cur & ~0x3FFFFFFF) | (1792 << 15) | 2304))
-        print("     Expanded HW buffer pool limits -> Pool-0=2304 (read, 6.0+ GB/s), Pool-1=1792 (write, 56 concurrent 4-plane WLs)!")
+        mem_write(fd, 0xa304000c, struct.pack("<I", (cur & ~0x3FFFFFFF) | (2688 << 15) | 2304))
+        print("     Expanded HW buffer pool limits -> Pool-0=2304 (read, 6.0+ GB/s), Pool-1=2688 (write, 256-die QLC)!")
 
 def enable_fast_nfc_no07e0(fd):
     """Optional volatile Table-A NFC patch removing redundant 07/E0 status poll before 06/E0 data-out (4x QLC read speedup)."""
@@ -1019,7 +1034,14 @@ def main():
     ap.add_argument(
         "--fast-nfc",
         action="store_true",
-        help="Apply volatile Table-A NO-07E0 NFC read optimization (4x faster QLC reads -> ~6.0 GB/s)",
+        default=True,
+        help="Apply volatile Table-A NO-07E0 NFC read optimization (default ON; ~5.4-6.4 GB/s reads)",
+    )
+    ap.add_argument(
+        "--no-fast-nfc",
+        dest="fast_nfc",
+        action="store_false",
+        help="Disable volatile Table-A NO-07E0 NFC read optimization",
     )
     args = ap.parse_args()
 
@@ -1219,9 +1241,24 @@ def main():
             cands = sorted(glob.glob(f"/sys/class/nvme/{ctrl}/nvme*n*"))
             if cands:
                 ns_dev = f"/dev/{os.path.basename(cands[0])}"
-        wc_path = f"/sys/block/{os.path.basename(ns_dev)}/queue/write_cache"
+        blk_name = os.path.basename(ns_dev)
+        wc_path = f"/sys/block/{blk_name}/queue/write_cache"
         if os.path.exists(wc_path):
             print(f"    Linux queue/write_cache = {open(wc_path).read().strip()!r}")
+        sched_path = f"/sys/block/{blk_name}/queue/scheduler"
+        if os.path.exists(sched_path):
+            try:
+                open(sched_path, "w").write("mq-deadline\n")
+            except OSError:
+                pass
+            print(f"    Linux queue/scheduler   = {open(sched_path).read().strip()!r}")
+        ra_path = f"/sys/block/{blk_name}/queue/read_ahead_kb"
+        if os.path.exists(ra_path):
+            try:
+                open(ra_path, "w").write("4096\n")
+            except OSError:
+                pass
+            print(f"    Linux queue/read_ahead  = {open(ra_path).read().strip()} KiB")
         print("\n$ nvme list")
         subprocess.run(["nvme", "list"], check=True)
         print(f"\n$ ls -la {dev} {ns_dev}")

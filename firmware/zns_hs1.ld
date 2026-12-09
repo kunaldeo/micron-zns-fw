@@ -1,9 +1,9 @@
 MEMORY {
-    DRAM_HS1 (rwx) : ORIGIN = 0x21111500, LENGTH = 0x600
+    DRAM_HS1 (rwx) : ORIGIN = 0x21111100, LENGTH = 0xA00
 }
 ENTRY(zns_hs1_entry)
 SECTIONS {
-    .text 0x21111500 : {
+    .text 0x21111100 : {
         *(.text.entry)
         *(.text .text.*)
         *(.rodata .rodata.*)

@@ -7,48 +7,132 @@ HS0 (firmware/zns_stage1.{S,c,ld}), HS1 (firmware/zns_hs1.{c,ld}), HS3
 (firmware/zns_hs2.{c,ld}).
 
 
-1. Controller and NAND Topology
--------------------------------
+1. Controller and 5-Core Topology
+---------------------------------
 
-Controller: Tomcat2 12-core ARC ASIC (-mcpu=archs, little-endian):
-            4 x ARC HS38 host/FTL cores (HS0-HS3) + 8 x EM1 per-channel NAND
-            sequencer cores, 2 GiB LPDDR4 (1.875 GiB after inline ECC), SRAM,
-            127-queue PCIe Gen4 x4 HostDMA, APEX DMA, and hardware LDPC.
+Controller: Tomcat2 12-core ARC ASIC (-mcpu=archs, little-endian, 900 MHz
+            GFRC): 4 x ARC HS38 host/FTL cores (HS0-HS3) + 8 x EM1 per-channel
+            NAND sequencer cores, 2 GiB LPDDR4 (1.875 GiB after inline ECC),
+            on-chip SRAM, 127-queue PCIe Gen4 x4 HostDMA, APEX DMA, and LDPC.
 NAND:       256 Micron N48R 176-layer 3D QLC/SLC dies (1,024 physical planes:
             8 ch x 8 CE x 4 LUN, 4 planes/die, 3,268 blocks/LUN,
             704 SLC / 2,816 QLC pages/block, 16 KiB page = 4 x 4 KiB LDPC).
 
++---------------------------------------------------------------------------+
+|  Linux Host (upstream nvme driver, mq-deadline, read_ahead=4096 KiB)      |
+|  Native Zoned XFS / Zoned Btrfs -> /dev/nvmeXn1 (30.72 TB / 27.94 TiB)    |
++------------------------------------+--------------------------------------+
+                                     | PCIe Gen4 x4 (NVMe SQ/CQ + PRPs)
+                                     v
++---------------------------------------------------------------------------+
+|                      Tomcat2 HIF (0xa1020030..0x128)                      |
+|   Q1 (Auto-PRP): Read(0x02), Write(0x01), Zone Append(0x7D, 0x80151e7d)   |
+|   Q2 (Mgmt):     Flush(0x00), Zone Send(0x79), Zone Recv(0x7A)            |
++-----------------+----------------------------------------+----------------+
+                  | SQE slots (0..511)                     | Auto-PRP DMA
+                  v                                        v
++--------------------------------------+   +--------------------------------+
+|  HS0 (CPU0)  zns_stage1.bin (52 KiB) |   | HS1 (CPU1) zns_hs1.bin (2.5KiB)|
+|  - ZNS state machine & 96-die map    |<->| - IDRM hook @ 0x20e99e2c       |
+|  - Q1/Q2 dispatch & 64-bit CQE DW1   |   | - SRAM SQ/CQ ring (0x10073900) |
+|  - AUX ZMAP v2 + 2x528MiB SLC WAL v2 |   | - FIFO 2: Auto-PRP Read (6GB/s)|
+|  - 12-step bimodal sticky trim retry |   | - FIFO 3: Auto-PRP Write/Append|
+|  - Live PVT ADC + PCB thermal + HCTM |   | - DMAC CH1 (FIFO 14/15)->DRAM  |
+|  - NVMe SMART LID 0x02 / 0x06        |   | - Zero-copy PRE_BID_TBL handoff|
++---------+------------------+---------+   +----------------+---------------+
+          | SRAM batch ring  | SRAM batch ring              | Pool-0 / Pool-1
+          | (0x1006E000)     | (0x10073040)                 | HW Buffers
+          v                  v                              | (0x20000000)
++------------------------+  +------------------------+      |
+| HS2 (CPU2)  (12.2 KiB) |  | HS3 (CPU3)   (3.5 KiB) |      |
+| - Inline SRAM sdesc JIT|  | - Zero-MMIO BD+Pool-0  |<-----+
+| - 4-plane QLC/SLC prog |  |   grouped 2/4-pl + 1-pl|
+| - Zero-copy Pool-1 pass|  |   QLC/SLC read (0x19)  |
+| - WLG trim retry (0xAA)|  | - Non-retiring SLC AUX |
+| - Direct APEX DMA 0/1  |  | - 512-CQE SRAM ring    |
++-----------+------------+  +-----------+------------+
+            | EM1 program queue         | EM1 read queue (NO-07E0 Table-A)
+            v                           v
++---------------------------------------------------------------------------+
+|           EM1 x 8 Per-Channel Cores   zns_em1.bin (216 B, all 8 ch)       |
+|  - DCCM[6] hook (0x80002bdc): FIFO-7 DW4[15]=1 Data-In Done early release |
+|    -> frees 16 Pool-1 bufs + retires subpage req_0..2 & BDs in ~1.5 ms    |
+|  - Hardware NFC sequencer cap: 16 active targets/ch = 128 dies drive-wide |
++------------------------------------+--------------------------------------+
+                                     | 8 ONFI Channels (1200 MT/s nominal)
+                                     v
++---------------------------------------------------------------------------+
+|  256 x Micron N48R 176-Layer QLC/SLC Dies (8 ch x 8 CE x 4 LUN x 4 pl)    |
+|  - 1,788 x 16.00 GiB QLC zones (96 dies/zone)                             |
+|  - Reserved CE1/LUN0 SLC: 2 x ZMAP v2 mirrors + 2 x 528 MiB WAL v2 banks  |
++---------------------------------------------------------------------------+
+
   Core     Role & IPC Interface
   -------  -------------------------------------------------------------------
-  HS0      NVMe FE / PCIe / HIF / HostDMA / 0xC1-0xC2 VS / ZNS scheduler /
-           AUX ZMAP+WAL+relocation engine / SMART; receives IPC 294 in
-           FE_FeTask (0x9b6c) and polls lockless HS2/HS3 completion rings.
-  HS1      Dedicated Auto-PRP PCIe Gen4 Read DMA worker (0x21111500); hooked
-           at IDRM 0x20e99e2c (IPC 519), consumes chained N-BD reads via SRAM
-           ring 0x10073900 -> APEX FIFO 2 (max_inflight=6) + 0xa12105ac drain.
-  HS2      NAND program, erase, and WLG trim backend; IPC 776 (msg[4]=7
-           ERASE_DIRECT, msg[4]=8 custom 0xA5 SLC / 0xA6 4-plane QLC /
-           0xAD atomic 4-plane SLC / 0xAF SRAM batch ring / 0xAA WLG trim /
-           0xAC Pool-5 reclaim / 0xFE self-unhook); APEX FIFO 0/1 burst DMA.
-  HS3      NAND read/LDPC decode backend; IPC 1030 (msg[4]=9 custom 0xA5/0xA7
-           zero-MMIO BD+P0 grouped + 1-plane reads on class 0x19 / 0xAF AUX
-           wakeup / 0xFE self-unhook); on-chip SRAM batch/CQE rings.
-  EM1      8-channel NAND hardware sequencer; FIFO-7 Data-In Done hook
-           (0x80002bdc -> 0x2110df00) returns Pool-1 data buffers early
-           via 0xa3040000 while keeping final IPC 619 status authoritative.
+  HS0      NVMe FE / PCIe / HIF / 0xC1-0xC2 VS / ZNS scheduler / AUX ZMAP+WAL
+           + relocation / live PVT+PCB thermal + HCTM / SMART; receives IPC
+           294 directly in FE_FeTask (0x9b6c), polls SRAM rings.
+  HS1      Auto-PRP PCIe Gen4 Read (FIFO 2) + Write/Append (FIFO 3) + async
+           DMAC CH 1 (FIFO 14/15) worker (0x21111100); hooked at IDRM
+           0x20e99e2c (IPC 519), SRAM ring 0x10073900, drains 0xa12105ac.
+  HS2      NAND program, erase, and WLG trim backend (0x2110e000); IPC 776
+           (msg[4]=7 ERASE_DIRECT, msg[4]=8 0xA5/0xA6/0xAD/0xAF SRAM batch
+           ring / 0xAA WLG trim / 0xAC Pool-5 reclaim / 0xFE unhook); inline
+           SRAM sdesc JIT + zero-copy Pool-1 Foggy pass-through.
+  HS3      NAND read/LDPC decode backend (0x2110d000); IPC 1030 (msg[4]=9
+           0xA5/0xA7 zero-MMIO BD+P0 grouped + 1-plane reads on class 0x19 /
+           0xAF AUX ping / 0xFE unhook); 512-CQE SRAM ring (0x10070000).
+  EM1      8-channel NAND sequencer; FIFO-7 Data-In Done hook (0x80002bdc ->
+           0x2110df00) returns 16 Pool-1 buffers and retires subpage req_0..2
+           + BDs after data-in (~1.5 ms) while keeping final IPC 619 status.
 
 
-2. HIF Opcode Routing and Credit Invariant
+2. Read and Write Fast-Path Dataflows
+-------------------------------------
+
+Read path (up to 6.02 GB/s raw QLC / 4.32 GB/s verified C Zoned XFS):
+
+  Host Read (0x02, Q1)
+    -> [HS0] pairs 2x128KiB aligned reads -> SRAM batch (0x10073040)
+    -> [HS3] 4-plane QLC class 0x19 (NO-07E0 Table-A) -> Pool-0 + HW BDs
+             zero-MMIO passback (ok=3) -> 512-CQE SRAM ring (0x10070000)
+    -> [HS0] chains N BDs -> HS1 SRAM SQ (0x10073900)
+    -> [HS1] 5-word Auto-PRP packet (0x40170053) -> APEX FIFO 2 (depth=6)
+             HIF DMA -> Host PRPs (HW auto-frees all N BDs & Pool-0 bufs)
+    -> [HS0] zns_drain_hs1_cq -> smart_add_rd_lbas_fast -> _orig_post_cqe
+
+Write / Zone Append path (1,446 MB/s raw QLC / 935-958 MB/s single-file XFS):
+
+  Host Write (0x01) / Zone Append (0x7D, Q1 Auto-PRP)
+    Note: HS1 FIFO-3 computes host PRP offset = (dw1|dw2) - SQE.SLBA, so HS0
+          passes original SQE.SLBA (zslba for 0x7D) into FIFO-3 while using
+          actual_slba (cur_wp) for FOGGY_BUF, alloc_wp, and 64-bit CQE DW0/1.
+    -> [HS0] queues HS1 SQE (0x10073900) + DMAC job (0x10074400)
+    -> [HS1] self-allocs N BDs + N Pool-1 bufs -> APEX FIFO 3 (0x40130057)
+             HIF DMA -> Pool-1 SRAM (frees BDs on completion)
+             async DMAC CH 1 (FIFO 14/15): Pool-1 -> LPDDR4 FOGGY_BUF
+             retains Pool-1 BIDs in HS1_PRE_BID (0x10030000) when eligible
+    -> [HS0] posts host CQE (VWC=7), queues staged 256 KiB WL to HS2 batch
+    -> [HS2] inline SRAM sdesc JIT (replaces stock 94 us HS2_BUILD_DESC):
+             Pass-1 Foggy uses retained Pool-1 BIDs zero-copy;
+             Pass-2 Fine (4-WL/die lead) streams FOGGY_BUF via APEX FIFO 0/1
+    -> [EM1] FIFO-7 Data-In Done (~1.5 ms): frees 16 Pool-1 bufs + retires
+             subpage req_0..2 & BDs; final subpage k=3 sends IPC 619 status.
+
+
+3. HIF Opcode Routing and Credit Invariant
 ------------------------------------------
 
 FEConfig (0x20fbe418..0x20fbe4d8) initializes a 16-entry MMIO opcode table at
 0xa1020030 + entry*16 (3 words/entry):
 
-  - HW Queue 1 (0x0000d740): Read (0x02), Write (0x01).
-  - HW Queue 2 (0x0000a5b6): Flush (0x00), Zone Management Receive (0x7A).
+  - HW Queue 1 (0x0000d740, Auto-PRP): Read (0x02), Write (0x01), Append (0x7D).
+  - HW Queue 2 (0x0000a5b6, Mgmt):     Flush (0x00), Zone Send (0x79),
+                                       Zone Recv (0x7A).
   - Patched by zns_init_hw_ns1() in both MMIO and FEConfig:
+      Entry  2 (0xa1020058, 0x02 Read):      0x40ff -> 0x60ff (Auto-PRP).
       Entry 13 (0xa1020100, 0x79 Zone Send): 0x80050279 -> 0x80056079.
-      Entry 15 (0xa1020120, 0x7D Append):    unused -> 0x8005607d, 0, 0x3d.
+      Entry 15 (0xa1020120, 0x7D Append):    unused -> 0x80151e7d, 0, 0x60ff.
 
 DCCM 0x8000e2a0 holds a 32-slot credit counter (initialized to 0x20):
 
@@ -61,73 +145,81 @@ DCCM 0x8000e2a0 holds a 32-slot credit counter (initialized to 0x20):
     zns_complete_slot(slot_id, is_q2).
 
 
-3. Runtime Hooks (Writable DRAM / DCCM / SRAM Only; Zero ICCM Edits)
+4. Runtime Hooks (Writable DRAM / DCCM / SRAM Only; Zero ICCM Edits)
 --------------------------------------------------------------------
 
-On --force-reload, the loader sets 0x4221AFE0 = 0 (making EM1 a passthrough)
-and invokes CPU-0 _unhook_entry (mb[40]) to restore HS0/HS2/HS3 hooks and
-flush DC_FLSH + IC_IVIC.
+On --force-reload, the loader clears 0x4221AFE0 = 0 (EM1 passthrough), stops
+HS1 via ctrl = 0xDEAD0000, and invokes CPU-0 _unhook_entry (mb[40]) to restore
+HS0/HS2/HS3 hooks and flush DC_FLSH + IC_IVIC.
 
   Address                 Core  Change / Purpose
   ----------------------  ----  ----------------------------------------------
-  0x800154a8              HS0   _get_log_page_lookup: LID 0x01..0x06 (SMART +
-                                Self-Test, LPO slicing), 0x4109 on others.
+  0x800154a8              HS0   _get_log_page_lookup: LID 0x01..0x06 (live
+                                SMART/HCTM + Self-Test, LPO slicing), 0x4109.
   0x20e01d10              HS0   mov_s r0,1; j_s [blink] (skip PreVal defer).
   0x20e62518/24, 800154e0 HS0   Disable Admin 0x10/0x11 (protect 0x42200000).
   0x80015444              HS0   0x20df605e (enable Identify CNS=0x06 CSI=0/2).
   0x10029c54, 0x1000803c  HS0   Enable ZNS NS1 (CSI=2, 4 KiB, 0x1bf000000).
-  0x8001ae54              HS0   ZSZE = 0x400000 (16.00 GiB zones).
-  0x20e269be              HS0   481fc517 (NOWS = 31 -> 128 KiB).
+  0x8001ae54, 0x20e269be  HS0   ZSZE=0x400000 (16 GiB), NOWS=31 (128 KiB).
   0x20fbe87a/674/678/888  HS0   ZOC=0, MAR=MOR=3 (4 open), MDTS=7, VWC=7.
-  0x20dfb480              HS0   j _post_cqe_hook (Q1 I/O intercept).
-  0x20dfb4c2              HS0   3x nop_s (load CQE DW0 from [sqe+0x20]).
-  0x20df3020              HS0   j _post_cqe_dw1_hook (64-bit CQE DW1).
-  0x20df6c18              HS0   zns_q2_io_handler (Q2 0x00/0x79/0x7A/0x7D).
+  0x20dfb480/4c2, 20df3020 HS0  Q1 intercept + CQE DW0 + 64-bit CQE DW1 hook.
+  0x20df6c18              HS0   zns_q2_io_handler (Q2 0x00/0x79/0x7A).
   0x20df02e8, 0x20df02f8  HS0   zns_ipc294_{set_msg,signal} (direct FE_FeTask
                                 IPC 294 delivery; avoids VS task wakeup race).
-  0x20e99e2c              HS1   0x21111500 (zns_hs1_entry, FIFO 2/6 Read DMA).
+  0x20e99e2c              HS1   0x21111100 (FIFO 2/3 Auto-PRP + DMAC CH 1).
   0x20f9b4fc              HS3   0x2110d000 (hs3_fast_read_entry, IPC 1030).
   0x20ec834c              HS2   0x2110e000 (hs2_fast_write_entry, IPC 776).
   0x20fb6df4              EM1   0xFF (cap Table 4 step 6; skip broken Tbl 9).
-  0x80002bdc (all 8 ch)   EM1   0x2110df00 (em1_early_free_hook, FIFO-7).
-  0xa20830ac, 0xa2084a00  NFC   Optional --fast-nfc NO-07E0 Table-A patch.
+  0x80002bdc (all 8 ch)   EM1   0x2110df00 (FIFO-7 early Pool-1 + req_0..2).
+  0xa20830ac, 0xa2084a00  NFC   Default NO-07E0 Table-A patch (--no-fast-nfc).
 
 
-4. Memory Map
--------------
+5. Memory Map (On-Chip SRAM + 2 GiB LPDDR4)
+-------------------------------------------
 
-  Range                   Size       Cache     Use
-  ----------------------  ---------  --------  -------------------------------
-  0x10059000..0x10073d5f  107 KiB    SRAM      p6_rd_ctx/pipe, PIPE_STATE_V2,
-                                               HS2 pre-BID + HostDMA pools,
-                                               HS0 .bss (0x1006A000), HS2/HS3/
-                                               HS1 SRAM rings & tables
-  0x20000000..0x20dc6dff  13.8 MiB   Cached    2,970 x 0x1300 HW buffer pool
-                                               (Pool-0=2304, Pool-1=1792 after
-                                               reclaiming 1,088 EM1 Pool-5)
-  0x21100000..0x2110cfff  52 KiB     Cached    HS0 zns_stage1.bin (53,204 B)
-  0x2110d000..0x2110deff  3.75 KiB   Cached    HS3 zns_hs3.bin (3,492 B)
-  0x2110df00..0x2110dfff  256 B      Cached    EM1 zns_em1.bin (204 B)
-  0x2110e000..0x211107ff  10 KiB     Cached    HS2 zns_hs2.bin (7,704 B)
-  0x21111500..0x21111aff  1.5 KiB    Cached    HS1 zns_hs1.bin (1,024 B)
-  0x42200000..0x4220ffff  64 KiB     Uncached  Mailbox, IO_Q, CQE_DW1, zero
-                                               page, handoff/WAL/AUX headers,
-                                               HS2 ring, emask[1788], SMART
-  0x42210000..0x4221ffff  64 KiB     Uncached  Pipe/batch stats, early-release
-                                               ctrl (0x4221AFE0) + 320-entry
-                                               table (0x4221B000)
-  0x42220000..0x422e0fff  772 KiB    Uncached  WAL manifests/2-pg CKPT/stage,
-                                               ZMAP hdr/spare/bad_bmp, AUX
-                                               slot map, reloc_blks[2 x 384]
-  0x42390000..0x423dffff  320 KiB    Uncached  ZONE_TABLE (1,788 x 40 B)
-  0x42410000..0x4255ffff  1.375 MiB  Uncached  ZONE_BLK_MAP (1,788 x 384 x 2B)
-  0x42680000..0x427fffff  1.5 MiB    Uncached  Write barrier + read staging
-  0x50000000..0x6fffffff  512 MiB    Uncached  FOGGY_RING (4 x 128 MiB)
-  0x70000000..0x77ffffff  128 MiB    Uncached  RELOC_FOGGY_RING (crash reloc)
+  ON-CHIP SRAM (4-tick access)
+  +------------------------------------------------------------------------+
+  | 0x10030000..0x10033FFF  16 KiB  HS1->HS2 zero-copy PRE_BID_TBL         |
+  | 0x10036000..0x100363FF   1 KiB  HS1 private wr_bds[8][32]/wr_bids      |
+  | 0x10059000..0x1005FFFF  28 KiB  p6_rd_ctx[64] + p6_rd_pipe[448]        |
+  | 0x10060000..0x10069FFF  40 KiB  PIPE_STATE_V2 + expanded HostDMA pools |
+  | 0x1006A000..0x1006DFFF  16 KiB  HS0 zns_stage1 .bss (14.3 KiB used)    |
+  | 0x1006E000..0x1006FFFF   8 KiB  HS2 SRAM batch ring + clean/tag tables |
+  | 0x10070000..0x100738BF  14 KiB  HS3 512-CQE ring + batch ring          |
+  | 0x10073900..0x100747FF 3.8 KiB  HS1 SQ/CQ ring + pend + DMAC jobs      |
+  +------------------------------------------------------------------------+
+
+  CACHED LPDDR4 (Code + Hardware Buffer Pool)
+  +------------------------------------------------------------------------+
+  | 0x20000000..0x20DC6DFF 13.8 MiB 2,970 x 0x1300 HW buffers              |
+  |                                 (Pool-0=2,304, Pool-1=2,688 post-P5)   |
+  | 0x20DC7000..0x210F9B4B  3.2 MiB Stock G0ZZ0008 HS0..HS3 code & heaps   |
+  | 0x21100000..0x2110CFFF   52 KiB HS0 zns_stage1.bin (52,584 B)          |
+  | 0x2110D000..0x2110DEFF 3.75 KiB HS3 zns_hs3.bin    ( 3,492 B)          |
+  | 0x2110DF00..0x2110DFFF  256 B   EM1 zns_em1.bin    (   216 B)          |
+  | 0x2110E000..0x211110FF 12.25KiB HS2 zns_hs2.bin    (12,184 B)          |
+  | 0x21111100..0x21111AFF  2.5 KiB HS1 zns_hs1.bin    ( 2,488 B)          |
+  |   [strictly below stock boot-clear buffer 0x21111B5C..0x2111235C]      |
+  +------------------------------------------------------------------------+
+
+  UNCACHED LPDDR4 (0x42200000..0x77FFFFFF; Admin 0x10/0x11 disabled)
+  +------------------------------------------------------------------------+
+  | 0x42200000..0x4220BFFF   48 KiB Mailbox, IO_Q, CQE_DW1, HS2 ring,      |
+  |                                 emask[1788], handoff/WAL/AUX headers   |
+  | 0x4220C000..0x4220CFFF    4 KiB SMART_PERSIST (+0) + THERMAL (+0x100)  |
+  | 0x42210000..0x4221FFFF   64 KiB BATCH_STATS, HS2_EARLY_CTRL/TBL (320)  |
+  | 0x42220000..0x422E0FFF  772 KiB WAL manifests/CKPT/stage, ZMAP scratch,|
+  |                                 HS2_WL_JOBS[256] (0x4224D000), reloc   |
+  | 0x42390000..0x423DFFFF  320 KiB ZONE_TABLE (1,788 x 40 B)              |
+  | 0x42410000..0x4255FFFF 1.38 MiB ZONE_BLK_MAP (1,788 x 384 x 2 B)       |
+  | 0x42680000..0x427FFFFF  1.5 MiB Barrier write/read staging fallback    |
+  | 0x50000000..0x6FFFFFFF  512 MiB FOGGY_RING (4 open zones x 128 MiB)    |
+  | 0x70000000..0x77FFFFFF  128 MiB RELOC_FOGGY_RING (crash relocation)    |
+  +------------------------------------------------------------------------+
 
 
-5. 96-Die Wide QLC Geometry and Ordering (ZMAP v2)
---------------------------------------------------
+6. 96-Die Wide QLC Geometry, Foggy/Fine Ordering, and NFC Ceiling
+-----------------------------------------------------------------
 
 - Zones:       1,788 x 16.00 GiB (65,536 x 256 KiB super-WLs/zone) = 30.72 TB.
 - Striping:    12 tiers x 8 channels = 96 dies/zone via grp=(12*z+tier)&31
@@ -136,17 +228,19 @@ flush DC_FLSH + IC_IVIC.
 - Superblocks: 1 4-plane superblock/die (blk&3 == plane) -> 384 blocks/zone
                (16,896 MiB raw -> 16,384 MiB usable, 3.03% slack, avoids top
                edge WLs 683..703).  Lazy 12-tier erase prefetches 1 tier ahead.
+- Hardware cap:Tomcat2 NFC sequencer caps at 16 active targets/ch = 128 dies
+               drive-wide (2.40 ms / 16 KiB subpage-pass).  Two 96-die zones
+               saturate 100% of this ceiling (1,446 MB/s = 92% of physical
+               limit) while keeping exact ZCAP == ZSZE = 16.00 GiB.
 - Foggy/Fine:  Interior WLs (npg 8..1399 Deck 0, 1416..2807 Deck 1) run Pass-1
                Foggy (ctx bit 18 = 1) followed by Pass-2 Fine (bit 18 = 0)
                with a 4-WL/die lead (384 super-WLs = 96 MiB in 128 MiB ring).
                Edge WLs (0..7, 1400..1415, 2808..2815) are single-pass.
-               Deck-0 -> Deck-1 barrier at swl = 33,792 drains all Deck-0 Fine
-               before Deck-1 Foggy begins.
-- Write wall:  Stock EM1/HS2 hardcodes 320 program req_ids (488..807 -> 77
-               free 4-subpage passes) and 6,144 hardware BDs.  EM1 early
-               Pool-1 release + direct APEX FIFO burst DMA on HS0 (FIFO 19/20,
-               1,420 MB/s) and HS2 (FIFO 0/1, 964 MB/s) saturate all 77 passes
-               (~570-623 MB/s sustained QLC write).
+
+  [Edge 0..1] [=== Deck-0 Interior (wl 2..349) ===] [Edge] [=== Deck-1 ===]
+  Single-pass  Foggy -> 4 WL/die lead -> Fine        ^     Foggy -> Fine
+                                            Deck-0 -> Deck-1 barrier (33,792)
+
 - Read retry:  On UECC (0x02), HS0 takes an exclusive per-die lock and sweeps
                a 12-step symmetric bimodal WLG read-offset ladder (-8..+22 /
                -26, HS2 0xAA / 0x8000810c), caching the winning offset per
@@ -154,46 +248,64 @@ flush DC_FLSH + IC_IVIC.
                on 12-step exhaustion does HS0 restore (0,0) and run EM1 r5=1.
 
 
-6. Mirrored ZMAP v2, SLC WAL v2, and Recovery
----------------------------------------------
+7. Mirrored ZMAP v2, SLC WAL v2, and Crash Recovery
+---------------------------------------------------
 
 All metadata I/O runs asynchronously in FE_FeTask via AUX_CMD_ADDR (HS3 0xAF
 zero-NAND ping -> IPC 294 tag 31 -> zns_aux_start), using private HS3 0xA5
 SLC reads (0xda78, never retires erased blocks; returns raw_st=0x03 on blank).
 
-Disjoint CE1/LUN0 SLC blocks (allocated descending from block 3255):
-- ZMAP Copy A (8 blks, 1/ch) and Copy B (8 blks, 1/ch):
-    Slots 0..83:   ZONE_BLK_MAP (1,373,184 B, 84 pages)
-    Slots 84, 86:  ZMAP_SPARE (per-(die,plane) spare cursors + CRC32)
-    Slots 85, 87:  ZMAP_BAD_BMP (16 KiB bad-block bitmap, blks 2744..3255)
-    Slots 88..90:  3x CRC32 zmap_hdr commit pages (gen, serial, CRCs, SMART)
-- WAL Bank 0 (48 blks, 528 MiB) and Bank 1 (48 blks, 528 MiB):
-    33,792 x 16 KiB slots/bank (> 4 x 96 MiB max un-Fined tails + metadata).
-    Record types: DELTA (1), CKPT (2, 2-page table), EXT_REFS (3),
-    OPEN_INTENT (4, written before first QLC write/erase after clean FLUSH).
+  Reserved CE1/LUN0 SLC Flash (allocated descending from block 3255):
+  +------------------------------------------------------------------------+
+  | ZMAP Copy A (8 blks, 1/ch) & Copy B (8 blks, 1/ch):                    |
+  |   Slots  0..83: ZONE_BLK_MAP (1,373,184 B, 84 pages)                   |
+  |   Slots 84, 86: ZMAP_SPARE   (per-(die,plane) spare cursors + CRC32)   |
+  |   Slots 85, 87: ZMAP_BAD_BMP (16 KiB bad-block bitmap, 2744..3255)     |
+  |   Slots 88..90: 3x CRC32 zmap_hdr commits (gen, serial, CRCs, SMART)   |
+  +------------------------------------------------------------------------+
+  | WAL Bank 0 (48 blks, 528 MiB) <-- ping-pong --> WAL Bank 1 (528 MiB)   |
+  |   33,792 x 16 KiB slots/bank (> 4 x 96 MiB max un-Fined tails)         |
+  |   Records: DELTA(1) | CKPT(2, 2-pg table) | EXT_REFS(3) | OPEN_INTENT(4)|
+  +------------------------------------------------------------------------+
 
-Cold boot sequence (host I/O gated until recovery_ready == 1):
-1. AUX_OP_LOAD_ZMAP (~667 ms): scans ch 0..2, blk 3255..3200, npg 11; loads
-   highest valid mirror; checks bmap/spare/bad_bmp CRCs and drive serial.
-2. AUX_OP_RECOVER_WAL (~0.3-1.0 s): binary search across both 528 MiB banks,
-   detects trailing OPEN_INTENT (unclean=1), walks manifest chain, restores
-   2-page zone table and streams un-Fined pages into FOGGY_BUF.
-3. AUX_OP_RELOC_ZONE (if unclean=1): allocates fresh plane-aligned spares,
-   streams committed QLC + recovered FOGGY_BUF through RELOC_FOGGY_RING onto
-   new_blks[384], commits ZMAP v2 (gen+1) + clean WAL CKPT, increments
-   unsafe_shutdowns, and opens recovery_ready = 1.
+  Cold boot flow (host I/O gated until mb->recovery_ready == 1):
+    [1] AUX_OP_LOAD_ZMAP (~667 ms)   -> verify mirror CRCs & drive serial
+    [2] AUX_OP_RECOVER_WAL (~0.3-1s) -> binary search banks, restore FOGGY_BUF
+          |-- clean FLUSH -----------------> recovery_ready = 1 (OPEN I/O)
+          +-- trailing OPEN_INTENT (unclean=1):
+    [3] AUX_OP_RELOC_ZONE            -> alloc fresh plane-aligned spares,
+        rebuild QLC+FOGGY_BUF via RELOC_FOGGY_RING onto new_blks[384], commit
+        ZMAP v2 (gen+1) + clean WAL CKPT, unsafe_shutdowns++, open I/O gate.
 
 
-7. NVMe SMART and Host Loader
------------------------------
+8. Live Thermal Manager, HCTM Throttling, SMART, and Loader
+-----------------------------------------------------------
 
-zns_get_log_page() serves LID 0x02 / 0x06 lock-free (avoiding stock 0x15b56
-blocking ADC assert):
-- Composite temp: cached Q12.4 accessor 0x20dd45d0(0) (fallback 0xa5000018).
-- Sensor 1 / 2:   ASIC PVT ADC 0xa5000018 / PCB I2C leaf 0x20e2a204.
-- Counters:       spare %, wear %, critical warning, 64-bit read/write units
-                  and commands, persisted power cycles / unsafe shutdowns.
+zns_thermal_poll() runs an assert-free, non-blocking 1 Hz state machine in HS0
+(THERMAL_STATE_ADDR = 0x4220C100, never calling blocking stock 0x15af0):
 
-scripts/load_zns_stage1.py parses ELF32 .symtab/.strtab in pure Python,
-guards on firmware_rev == G0ZZ0008 and state == live, and exposes idempotent
-`ensure` for udev/systemd boot and S3 resume recovery.
+  - Sensor 1 (ASIC die): Live PVT ADC (0xa5000004 strobe >= 4 us -> 0xa500001c
+    W1C DONE -> 0xa5000018, ((adc*239/4094)<<4 - 1212) Q12.4 C).  Zero-wait in
+    p6_pump_step() (1/64 divider); bounded <= 5 ms refresh on LID 0x02.
+  - Sensor 2 (PCB I2C):  Stock polled I2C board ring via 0x20e2a204.
+  - Composite temp:      max(live ASIC, live PCB).
+
+  Temp (C)   Level     Write Cap   Read Cap   SMART Flags & Timers
+  --------   -------   ---------   --------   --------------------------------
+  < 72 C     0 (OK)    240 passes  384 pages  crit=0x00 (full speed)
+  >= 72 C    1 (TMT1)   48 passes  192 pages  tmt1_trans++, tmt1_secs++
+             (exit < 69 C)
+  >= 77 C    2 (TMT2)   12 passes   64 pages  crit|=0x02 (WCTEMP), warn_secs++
+             (exit < 74 C)                    tmt2_trans++, tmt2_secs++
+  >= 85 C    3 (CRIT)    2 passes   16 pages  crit|=0x02 (CCTEMP), crit_secs++
+             (exit < 82 C)                    warn_secs++, tmt2_secs++
+
+zns_get_log_page() serves LID 0x01..0x06 (live SMART, spare %, wear %, 64-bit
+read/write units across both HS1 and HS0 paths, host cmd counts, power cycles,
+power-on hours, unsafe shutdowns, media errors, Warning/Critical temp minutes,
+HCTM transition/time counters, and 564-byte LID 0x06 Self-Test Log).
+
+scripts/load_zns_stage1.py parses ELF32 .symtab/.strtab in pure Python, guards
+on firmware_rev == G0ZZ0008 and state == live, enables NO-07E0 fast NFC by
+default, sets mq-deadline + read_ahead_kb=4096 after rescan, and exposes
+idempotent `ensure` for udev/systemd boot and S3 resume recovery.

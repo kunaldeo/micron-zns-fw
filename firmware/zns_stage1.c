@@ -63,6 +63,16 @@ extern void _unhook_entry(void);
 #define ZONE_ERASED_MASK_ADDR 0x42208000u  /* 16 KiB uncached uint16_t[1788] lazy 12-tier erase masks */
 #define SMART_PERSIST_ADDR    0x4220C000u  /* 4 KiB uncached persistent SMART & spare counters (synced with ZMAP) */
 #define SMART_PERSIST_MAGIC   0x534D5254u  /* "SMRT" */
+#define THERMAL_STATE_ADDR    0x4220C100u  /* 80 B uncached live ASIC/PCB thermal + HCTM throttle state */
+#define THERMAL_MAGIC         0x5448524Du  /* "THRM" */
+#define THERM_TMT1_ON_C       72           /* Light throttle enter (C) */
+#define THERM_TMT1_OFF_C      69           /* Light throttle exit  (C, 3C hysteresis) */
+#define THERM_TMT2_ON_C       77           /* WCTEMP heavy throttle enter (C) */
+#define THERM_TMT2_OFF_C      74           /* WCTEMP heavy throttle exit  (C) */
+#define THERM_CRIT_ON_C       85           /* CCTEMP critical throttle enter (C) */
+#define THERM_CRIT_OFF_C      82           /* CCTEMP critical throttle exit  (C) */
+#define GFRC_TICKS_PER_US     900u         /* Calibrated 900.0 MHz ARC HS38 GFRC */
+#define GFRC_S20_PER_SEC      858u         /* (900,000,000 >> 20) = 858.31 ticks/sec */
 #define WR_PIPE_BUF_BASE      0x42680000u  /* 1 MiB (64 x 16 KiB = 4 super-WLs) legacy barrier write staging */
 #define ZONE_TABLE_ADDR       0x42390000u  /* 512 KiB (7,152 x 40 B = 286,080 B) ZNS zone state table */
 #define ZONE_BLK_MAP_ADDR     0x42410000u  /* 1.375 MiB (7,152 x 96 x 2 B = 1,373,184 B) 4-plane independent block map */
@@ -80,27 +90,29 @@ extern void _unhook_entry(void);
 #define HS2_FAST_CODE_BASE    0x2110E000u
 #define HS3_TBL_READ_DIRECT   0x20f9b4fcu
 #define HS2_TBL_WRITE_DIRECT  0x20ec834cu
-#define HS1_FAST_CODE_BASE    0x21111500u
+#define HS1_FAST_CODE_BASE    0x21111100u
 #define HS1_TBL_IDRM          0x20e99e2cu
 #define HS1_STOCK_IDRM        0x20e92818u
 #define HS1_RING_ADDR         0x4220E000u  /* Control/telemetry mailbox (boot/unhook/stats) */
 #define HS1_FAST_RING_ADDR    0x10073900u  /* 784 B on-chip shared SRAM SQ/CQ ring (100% ld.di/st.di!) */
+#define HS1_CP_JOBS_ADDR      0x10074400u  /* 8 x 96 B = 768 B shared SRAM write-copy jobs (HS0->HS1!) */
 #define HS1_RING_MAGIC        0x48533152u  /* "HS1R" */
 #define HS1_RING_STOPPED      0x53544F50u  /* "STOP" */
 #define HS1_RING_MASK         31u
 #define RD_PIPE_MAX           24u          /* legacy barrier read pipe max */
 #define P6_RD_PIPE_MAX        448u         /* up to 448 concurrent 16 KiB QLC pages (28 dies = 3.5 dies/ch!) */
 #define WR_WL_PIPE_MAX        28u          /* legacy barrier write pipe max (<= 32 slots in g_wr_pipe) */
-#define P6_WR_WL_PIPE_MAX     80u          /* up to 80 concurrent 256 KiB 4-plane super-WLs (320 planes, tags 0..79!) */
-#define HS2_TRIM_TAG          127u         /* reserved HS2 ring tag for per-WLG read-offset trim retries */
+#define P6_WR_WL_PIPE_MAX     240u         /* up to 240 concurrent 256 KiB 4-plane super-WLs (tags 0..239 -> all 256 dies!) */
+#define HS2_TRIM_TAG          255u         /* reserved HS2 ring tag for per-WLG read-offset trim retries */
 #define HS2_RING_BASE         0x42207000u  /* 4 KiB uncached HS2->HS0 completion ring + doorbell + rx_cnt */
 #define HS2_RING_SIZE         256u
 #define HS2_STATE_BASE        0x42218000u  /* 4 KiB uncached HS2 64-tag/256-slot tables */
 #define HS2_BATCH_RING_BASE   0x1006E000u  /* 2.6 KiB shared SRAM HS0->HS2 128-entry batch ring (ld.di/st.di!) */
 #define HS2_BATCH_RING_MASK   127u
 #define HS2_CLEAN_FLAG_ADDR   0x1006EB00u  /* 3072 B shared SRAM per-buf_id clean tracker (0..2969, stb.di!) */
-#define HS2_REQ_TAG_SRAM      0x1006F700u  /* 1024 B HS2-private SRAM req_tag */
-#define HS2_TAG_STATE_SRAM    0x1006FB00u  /* 1024 B HS2-private SRAM tag_state (strictly < 0x10070000!) */
+#define HS2_REQ_TAG_SRAM      0x1006F700u  /* 2048 B HS2-private SRAM uint16_t[1024] req_tag (< 0x10070000!) */
+#define HS2_TAG_STATE_SRAM    0x1005F800u  /* 2048 B HS2-private SRAM tst[256] (between IO_Q and PIPE_STATE_V2!) */
+#define P6_WR_PIPE_ADDR       0x1005E400u  /* 2880 B (240 x 12 B) 4-tick HS0-private cached SRAM write pipe */
 #define HS2_PRE_BID_SRAM      0x10062100u  /* 3.75 KiB shared SRAM 120 x 16 x uint16_t zero-copy SLC Pool-0 BIDs */
 #define STAGING_POOL_BUF_ADDR 0x10063000u  /* 8 KiB (512 x 16 B) 1-cycle L1D-cached SRAM HostDMA staging pool */
 #define STAGING_POOL_BMP_ADDR 0x10062000u  /* 64 B 1-cycle L1D-cached SRAM bitmap */
@@ -112,7 +124,7 @@ extern void _unhook_entry(void);
 #define HS3_BATCH_RING_BASE   0x10073040u  /* 2.1 KiB on-chip shared SRAM batch ring (100% ld.di/st.di!) */
 #define HS3_BATCH_SLOTS       16u
 #define HS3_BATCH_MAX_ITEMS   16u
-#define HS2_ERASE_TAG_BASE    112u         /* 8 parallel HS2 ring erase tags 112..119 (1 per die in sub-block) */
+#define HS2_ERASE_TAG_BASE    240u         /* 8 parallel HS2 ring erase tags 240..247 (1 per die in sub-block) */
 #define PIPE_STATE_V2_ADDR    0x10060000u  /* 8 KiB 1-cycle L1D-cached SRAM HS0-private P6 state [0x10060000..0x10061F40) */
 #define WR_BATCH_MAX          32u          /* legacy barrier coalescing cap */
 #define WR_BATCH_MAX_LBAS     256u
@@ -134,7 +146,7 @@ extern void _unhook_entry(void);
 #define WAL_CKPT_BUF          0x42224000u  /* 112 KiB (7 x 16 KiB) uncached full zone-table checkpoint */
 #define WAL_DIRTY_BMP_ADDR    0x42240000u  /* 1 KiB (8192 bits) per-zone dirty bitmap since last WAL commit */
 #define WAL_FLUSHED_LBA_ADDR  0x42241000u  /* 32 KiB uint32_t[7152] per-zone persisted relative LBA watermark */
-#define PRE_BID_TBL_ADDR      0x42249000u  /* 16 KiB uncached 128 x 64 x uint16_t zero-copy Foggy Pool-0 BIDs */
+#define PRE_BID_TBL_ADDR      0x10030000u  /* 128 x 128 B = 16 KiB shared on-chip SRAM zero-copy Foggy Pool-0 BIDs (ld.di/st.di!) */
 #define PRE_BID_SLOTS         128u
 #define WAL_STAGE_BUF         0x42250000u  /* 128 KiB (8 x 16 KiB) uncached staging for partial/zero-padded pages */
 #define ZMAP_HDR_ADDR         0x42270000u  /* 16 KiB uncached mirrored ZMAP commit header */
@@ -293,6 +305,29 @@ struct smart_persist {
     uint64_t base_erases;
     uint64_t live_rd_lbas;
     uint64_t live_wr_lbas;
+};
+
+struct zns_thermal_state {
+    uint32_t magic;            /* 0x5448524D "THRM" */
+    int32_t  asic_q4;          /* Live ASIC PVT die temp in Q12.4 C */
+    int32_t  asic_c;           /* Live ASIC PVT die temp (whole C) */
+    int32_t  board_c;          /* Live PCB I2C board temp (whole C) */
+    int32_t  comp_c;           /* Composite = max(asic_c, board_c) (or test_override_c) */
+    int32_t  peak_asic_c;      /* Session peak ASIC die temp (C) */
+    int32_t  peak_board_c;     /* Session peak PCB board temp (C) */
+    uint32_t throttle_lvl;     /* 0=normal, 1=TMT1(>=72C), 2=TMT2/WCTEMP(>=77C), 3=CCTEMP(>=85C) */
+    uint32_t samples_ok;       /* Successful live PVT ADC conversions */
+    uint32_t samples_timeout;  /* Timed-out PVT ADC polls (zero ASSERT!) */
+    uint32_t tmt1_trans;       /* NVMe SMART offset 216: TMT1 transition count */
+    uint32_t tmt2_trans;       /* NVMe SMART offset 220: TMT2 transition count */
+    uint32_t tmt1_secs;        /* NVMe SMART offset 224: Total time in TMT1 (seconds) */
+    uint32_t tmt2_secs;        /* NVMe SMART offset 228: Total time in TMT2+Crit (seconds) */
+    uint32_t warn_secs;        /* Accumulator for SMART offset 192: Warning Comp Temp Time (mins) */
+    uint32_t crit_secs;        /* Accumulator for SMART offset 196: Critical Comp Temp Time (mins) */
+    uint32_t uptime_secs;      /* Monotonic uptime seconds since load (Power On Hours = /3600) */
+    int32_t  test_override_c;  /* 0 = real sensors; 1..125 = simulated temp for live throttle test */
+    uint32_t last_raw_adc;     /* Latest 12-bit raw PVT ADC word from 0xa5000018 */
+    uint32_t rsv;
 };
 
 static inline void smart_add_rd_lbas(uint32_t nlb) {
@@ -491,11 +526,11 @@ struct p6_wr_pipe {
     uint8_t  oz_idx;
     uint16_t die;
     uint16_t pre_slot;
-    uint32_t z;
-    uint32_t rel_wl;
+    uint16_t z;
+    uint16_t rel_wl;
 };
 
-#define OZ_CQE_Q_SIZE 64u
+#define OZ_CQE_Q_SIZE 32u
 struct p6_wr_cqe {
     uint16_t slot_id;
     uint8_t  is_q2;
@@ -511,16 +546,25 @@ struct p6_oz_ctx {
     uint32_t staged_wl;
     uint32_t foggy_sub;
     uint32_t fine_sub;
+    uint32_t fine_end;
+    uint32_t foggy_end;
     uint32_t foggy_done_bm[16];
     uint32_t fine_done_bm[16];
+    uint32_t foggy_sub_bm[16];
+    uint32_t fine_sub_bm[16];
+    uint32_t wbuf_mask[2];
     uint16_t err_st;
     uint16_t in_flight;
+    uint16_t foggy_unsub_cnt;
     uint8_t  cqe_head;
     uint8_t  cqe_tail;
     uint8_t  dma_busy;
-    uint8_t  pad0;
+    uint8_t  wal_dirty;
     struct p6_wr_cqe cqe_q[OZ_CQE_Q_SIZE];
+    uint16_t blks[ZNS_BLKS_PER_ZONE]; /* pre-shifted (blk >> 2) cached in 1-cycle SRAM! */
+    uint8_t  die_id[ZNS_ZONE_DIES];   /* precomputed physical die_id[0..95] in 1-cycle SRAM! */
 };
+_Static_assert(ZNS_OPEN_BUFS * sizeof(struct p6_oz_ctx) <= 0x1C00u, "g_p6_oz overlaps g_p6_slot_wr_dma");
 
 struct hs3_ring_hdr {
     volatile uint32_t head;
@@ -726,13 +770,19 @@ static uint8_t           g_p6_slot_rd_ctx[512];/* 1-cycle SRAM .bss */
 #define g_p6_slot_wr_dma      ((volatile uint8_t       *)(PIPE_STATE_V2_ADDR + 0x1C00u)) /* 512 B slot_id -> wr_dma slot */
 static uint32_t          g_p6_rd_dma_t0[RD_CTX_MAX]; /* 64 x 4 B per-read-ctx DMA start tick in 1-cycle SRAM .bss */
 #define g_p6_wr_dma           ((struct p6_wr_dma_slot  *)(PIPE_STATE_V2_ADDR + 0x1E80u)) /* 8 x 24 B concurrent Write HostDMA slots */
-#define g_p6_wr_pipe          ((struct p6_wr_pipe      *)(PIPE_STATE_ADDR + 0x1800u))    /* 64 x 16 B = 1024 B [0x1800..0x1C00) */
-#define g_p6_oz               ((struct p6_oz_ctx       *)(PIPE_STATE_ADDR + 0x2000u))    /* 16 x ~824 B [0x2000..0x6000) */
+#define g_p6_wr_pipe          ((struct p6_wr_pipe      *)P6_WR_PIPE_ADDR)                 /* 240 x 12 B = 2880 B SRAM */
+#define g_p6_oz               ((struct p6_oz_ctx       *)(PIPE_STATE_V2_ADDR + 0x0000u)) /* 4 x 1448 B = 5792 B 1-cycle SRAM (<0x1C00!) */
+static uint32_t          g_p6_wr_free_bm[8];   /* O(1) 240-tag free bitmap in 1-cycle SRAM */
+static uint32_t          g_wr_lbas_sram;       /* batched SMART wr LBAs in 1-cycle SRAM */
+static uint32_t          g_wr_cnt_sram;        /* batched write_cnt in 1-cycle SRAM */
+static uint32_t          g_nand_wr_cnt_sram;   /* batched nand_wr_cnt in 1-cycle SRAM */
+static uint32_t          g_wl_staged_cnt;      /* monotonic counter incremented on each staged 256 KiB WL */
 static volatile uint32_t g_p6_die_busy[8];
 static volatile uint32_t g_p6_hs2_tx_cnt;
 static volatile uint32_t g_p6_hs3_batch_tx;
 static volatile uint32_t g_p6_rd_dma_cnt;
 static volatile uint32_t g_p6_rd_hs1_cnt;
+static volatile uint32_t g_p6_wr_hs1_cnt;
 static volatile uint32_t g_p6_rd_dma_pages;
 static volatile uint32_t g_p6_wr_dma_cnt;
 static volatile uint32_t g_p6_rd_active;
@@ -748,6 +798,11 @@ static uint32_t          g_hs1_sq_prod;
 static uint32_t          g_hs1_cq_cons;
 static uint32_t          g_hs1_active;
 static uint32_t          g_hs1_defer_for_wr;
+static uint32_t          g_therm_adc_st;      /* 0=idle, 1=strobe_hi, 2=wait_done */
+static uint32_t          g_therm_adc_t0;      /* gfrc_lo() at ADC strobe/wait start */
+static uint32_t          g_therm_last_s20;    /* (FW_GET_GFRC() >> 20) of last 1 Hz tick */
+static uint32_t          g_therm_last_ok_s20; /* s20 timestamp of last valid ADC sample */
+static uint32_t          g_therm_call_div;    /* cheap power-of-2 poll divider in hot I/O */
 static volatile uint32_t g_p6_rd_pending;
 static volatile uint32_t g_p6_rd_retry_active;
 static volatile uint32_t g_p6_rd_retry_cnt;
@@ -781,56 +836,89 @@ static uint32_t          g_p6_rd_free_bm[14];
 static uint32_t          g_p6_rd_active_ch_cnt;
 static volatile uint32_t g_p6_wr_pending;
 static volatile uint32_t g_p6_wr_slots_active;
-struct p6_oz_pre {
-    uint32_t acc_wl;
-    uint8_t  acc_slot;
-    uint8_t  acc_cnt;
-    uint8_t  q_head;
-    uint8_t  q_tail;
-    uint32_t q_wl[8];
-    uint8_t  q_slot[8];
-};
-static struct p6_oz_pre g_oz_pre[ZNS_OPEN_BUFS];
-static uint32_t g_pre_free_bm[4];
-
-static uint8_t pre_slot_alloc(void) {
-    for (uint32_t w = 0u; w < 4u; w++) {
-        uint32_t m = g_pre_free_bm[w];
+static __attribute__((noinline)) uint32_t p6_wr_tag_alloc(void) {
+    for (uint32_t w = 0u; w < 8u; w++) {
+        uint32_t m = g_p6_wr_free_bm[w];
         if (m != 0u) {
-            uint32_t b = 0u;
-            while (((m >> b) & 1u) == 0u) b++;
-            g_pre_free_bm[w] = m & ~(1u << b);
+            uint32_t b = (uint32_t)__builtin_ctz(m);
+            g_p6_wr_free_bm[w] = m & ~(1u << b);
+            return (w << 5) | b;
+        }
+    }
+    return P6_WR_WL_PIPE_MAX;
+}
+static void p6_wr_tag_free(uint32_t t) {
+    if (t < P6_WR_WL_PIPE_MAX) g_p6_wr_free_bm[t >> 5] |= (1u << (t & 31u));
+}
+static inline uint32_t mmio_read32(uint32_t addr);
+static inline void mmio_write32(uint32_t addr, uint32_t val);
+#define ZC_OZ_SLOTS 16u
+struct p6_zc_oz {
+    uint32_t acc_wl;
+    uint8_t  acc_slot, acc_cnt;
+    uint16_t valid_bm;
+    uint32_t q_wl[ZC_OZ_SLOTS];
+    uint8_t  q_slot[ZC_OZ_SLOTS];
+};
+static struct p6_zc_oz g_zc[ZNS_OPEN_BUFS];
+static uint32_t        g_zc_free_bm[4];
+static uint32_t        g_zc_retained_wls;
+static uint8_t         g_hs0_self_wake_armed;
+static uint8_t zc_slot_alloc(void) {
+    for (uint32_t w = 0u; w < 4u; w++) {
+        uint32_t m = g_zc_free_bm[w];
+        if (m != 0u) {
+            uint32_t b = (uint32_t)__builtin_ctz(m);
+            g_zc_free_bm[w] = m & ~(1u << b);
             return (uint8_t)((w << 5) | b);
         }
     }
     return 0xFFu;
 }
-static void pre_slot_free_only(uint32_t slot) {
-    if (slot < PRE_BID_SLOTS) g_pre_free_bm[slot >> 5] |= (1u << (slot & 31u));
+static void zc_slot_free_only(uint32_t s) {
+    if (s < PRE_BID_SLOTS) g_zc_free_bm[s >> 5] |= (1u << (s & 31u));
 }
-static void pre_slot_free_with_bids(uint32_t slot) {
-    if (slot >= PRE_BID_SLOTS) return;
-    volatile uint16_t *pb = (volatile uint16_t *)(PRE_BID_TBL_ADDR + (slot << 7));
-    for (uint32_t i = 0u; i < 64u; i++) {
-        uint16_t bid = pb[i];
-        if (bid < 2970u) {
-            pb[i] = 0xFFFFu;
-            __asm__ volatile ("st.di %0, [%1]" :: "r"((uint32_t)bid), "r"(0xa3040000u) : "memory");
+static __attribute__((noinline)) void zc_slot_free_bids_n(uint32_t s, uint32_t n_bids) {
+    if (s >= PRE_BID_SLOTS) return;
+    uint32_t nw = (n_bids > 64u ? 64u : n_bids) >> 1;
+    uint32_t base = PRE_BID_TBL_ADDR + (s << 7);
+    for (uint32_t i = 0u; i < nw; i++) {
+        uint32_t w = mmio_read32(base + (i << 2));
+        uint16_t b0 = (uint16_t)(w & 0xFFFFu), b1 = (uint16_t)(w >> 16);
+        if (b0 < 2970u || b1 < 2970u) {
+            mmio_write32(base + (i << 2), 0xFFFFFFFFu);
+            if (b0 < 2970u) mmio_write32(0xa3040000u, (uint32_t)b0);
+            if (b1 < 2970u) mmio_write32(0xa3040000u, (uint32_t)b1);
         }
     }
-    pre_slot_free_only(slot);
+    zc_slot_free_only(s);
 }
-static void p6_oz_pre_reset(uint32_t bidx) {
+static void zc_slot_free_bids(uint32_t s) { zc_slot_free_bids_n(s, 64u); }
+static inline uint32_t p6_zc_has_wl(uint32_t bidx, uint32_t w) {
+    struct p6_zc_oz *pr = &g_zc[bidx];
+    uint32_t m = pr->valid_bm;
+    while (m) {
+        uint32_t i = (uint32_t)__builtin_ctz(m);
+        m &= m - 1u;
+        if (pr->q_wl[i] == w) return 1u;
+    }
+    return 0u;
+}
+static __attribute__((noinline)) void p6_zc_reset(uint32_t bidx) {
     if (bidx >= ZNS_OPEN_BUFS) return;
-    struct p6_oz_pre *pr = &g_oz_pre[bidx];
-    if (pr->acc_slot < PRE_BID_SLOTS) pre_slot_free_with_bids(pr->acc_slot);
-    pr->acc_slot = 0xFFu;
-    pr->acc_wl   = 0xFFFFFFFFu;
-    pr->acc_cnt  = 0u;
-    while (pr->q_head != pr->q_tail) {
-        uint8_t s = pr->q_slot[pr->q_head & 7u];
-        pr->q_head++;
-        if (s < PRE_BID_SLOTS) pre_slot_free_with_bids(s);
+    struct p6_zc_oz *pr = &g_zc[bidx];
+    if (pr->acc_slot < PRE_BID_SLOTS) {
+        zc_slot_free_bids_n(pr->acc_slot, pr->acc_cnt);
+        if (g_zc_retained_wls > 0u) g_zc_retained_wls--;
+    }
+    pr->acc_slot = 0xFFu; pr->acc_wl = 0xFFFFFFFFu; pr->acc_cnt = 0u;
+    uint32_t m = pr->valid_bm;
+    pr->valid_bm = 0u;
+    while (m) {
+        uint32_t i = (uint32_t)__builtin_ctz(m);
+        m &= m - 1u;
+        if (pr->q_slot[i] < PRE_BID_SLOTS) zc_slot_free_bids(pr->q_slot[i]);
+        if (g_zc_retained_wls > 0u) g_zc_retained_wls--;
     }
 }
 static volatile uint32_t g_p6_er_busy;
@@ -907,7 +995,7 @@ static inline void zns_complete_slot(uint32_t slot_id, uint32_t is_q2) {
     }
 }
 
-static void zns_fail_slot_one(uint32_t slot_id, uint32_t is_q2, uint16_t nvme_sc) {
+static __attribute__((noinline)) void zns_fail_slot_one(uint32_t slot_id, uint32_t is_q2, uint16_t nvme_sc) {
     uint32_t *sqe = (uint32_t *)(SQE_SRAM_BASE + (slot_id << 6));
     sqe[0x20 / 4] = 0u;
     ((volatile uint32_t *)CQE_DW1_ADDR)[slot_id] = 0u;
@@ -918,25 +1006,10 @@ static void zns_fail_slot_one(uint32_t slot_id, uint32_t is_q2, uint16_t nvme_sc
 
 static void zns_fail_active_slot(uint32_t slot_id, uint16_t nvme_sc) {
     volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
-    uint32_t op = g_nand.op;
     g_nand.op = NAND_OP_IDLE;
     g_nand.wr_flushing_active = 0u;
     mb->dbg_nand_op = NAND_OP_IDLE;
-    if ((op == NAND_OP_WRITE || op == NAND_OP_LAZY_ERASE) && g_wr_batch_cnt > 0u) {
-        uint32_t cnt = g_wr_batch_cnt;
-        g_wr_batch_cnt = 0u;
-        for (uint32_t b = 0; b < cnt; b++) {
-            zns_fail_slot_one(g_wr_batch[b].slot_id, g_wr_batch[b].is_q2, nvme_sc);
-        }
-    } else if (op == NAND_OP_READ && g_rd_batch_cnt > 0u) {
-        uint32_t cnt = g_rd_batch_cnt;
-        g_rd_batch_cnt = 0u;
-        for (uint32_t b = 0; b < cnt; b++) {
-            zns_fail_slot_one(g_rd_batch[b].slot_id, g_rd_batch[b].is_q2, nvme_sc);
-        }
-    } else {
-        zns_fail_slot_one(slot_id, g_cur_is_q2, nvme_sc);
-    }
+    zns_fail_slot_one(slot_id, g_cur_is_q2, nvme_sc);
     g_io_busy = 0u;
     zns_pump_queue();
 }
@@ -981,8 +1054,16 @@ static inline void mmio_write32(uint32_t addr, uint32_t val) {
 static void mmio_zero(uint32_t addr, uint32_t len) {
     for (uint32_t off = 0u; off < len; off += 4u) mmio_write32(addr + off, 0u);
 }
+static inline uint32_t hs0_apex_pop_opt(uint32_t fifo) {
+    uint32_t r32v;
+    __asm__ volatile ("mov %0, r32" : "=r"(r32v) :: "memory");
+    if ((r32v & (1u << fifo)) == 0u) return 0xFFFFu;
+    register uint32_t r0 __asm__("r0") = fifo;
+    __asm__ volatile (".short 0x382f, 0x0000" : "+r"(r0) :: "memory");
+    return r0 & 0x3FFFFFFFu;
+}
 
-static void memzero(void *dst, uint32_t len) {
+static __attribute__((noinline)) void memzero(void *dst, uint32_t len) {
     uint32_t a = (uint32_t)dst;
     if ((a & 7u) == 0u && (len & 31u) == 0u) {
         uint64_t *p = (uint64_t *)dst;
@@ -1000,7 +1081,7 @@ static void memzero(void *dst, uint32_t len) {
     for (uint32_t i = 0; i < len; i++) p[i] = 0;
 }
 
-static void memcopy(void *dst, const void *src, uint32_t len) {
+static __attribute__((noinline)) void memcopy(void *dst, const void *src, uint32_t len) {
     uint32_t da = (uint32_t)dst, sa = (uint32_t)src;
     if (((da | sa) & 7u) == 0u && (len & 31u) == 0u) {
         uint64_t *d = (uint64_t *)dst;
@@ -1025,6 +1106,124 @@ static inline uint32_t gfrc_lo(void) {
     return (uint32_t)FW_GET_GFRC();
 }
 
+static inline uint32_t gfrc_s20(void) {
+    return (uint32_t)(FW_GET_GFRC() >> 20);
+}
+
+static __attribute__((noinline)) void zns_thermal_eval(volatile struct zns_thermal_state *th, uint32_t elapsed_s) {
+    int32_t bc = (int32_t)(int8_t)((fn_u32_0)0x20e2a204u)();
+    if (bc >= 0 && bc <= 125) {
+        th->board_c = bc;
+        if (bc > th->peak_board_c) th->peak_board_c = bc;
+    }
+    int32_t eff_c = (th->asic_c > th->board_c) ? th->asic_c : th->board_c;
+    int32_t ov = th->test_override_c;
+    if (ov > 0 && ov <= 125) eff_c = ov;
+    th->comp_c = eff_c;
+
+    uint32_t prev = th->throttle_lvl;
+    uint32_t lvl  = prev;
+    if (lvl < 3u && eff_c >= THERM_CRIT_ON_C)      lvl = 3u;
+    else if (lvl < 2u && eff_c >= THERM_TMT2_ON_C) lvl = 2u;
+    else if (lvl < 1u && eff_c >= THERM_TMT1_ON_C) lvl = 1u;
+    if (lvl == 3u && eff_c < THERM_CRIT_OFF_C) {
+        lvl = (eff_c >= THERM_TMT2_OFF_C) ? 2u : ((eff_c >= THERM_TMT1_OFF_C) ? 1u : 0u);
+    } else if (lvl == 2u && eff_c < THERM_TMT2_OFF_C) {
+        lvl = (eff_c >= THERM_TMT1_OFF_C) ? 1u : 0u;
+    } else if (lvl == 1u && eff_c < THERM_TMT1_OFF_C) {
+        lvl = 0u;
+    }
+    if (prev == 0u && lvl >= 1u) th->tmt1_trans++;
+    if (prev < 2u && lvl >= 2u)  th->tmt2_trans++;
+    th->throttle_lvl = lvl;
+
+    if (elapsed_s > 0u) {
+        th->uptime_secs += elapsed_s;
+        if (lvl == 1u) th->tmt1_secs += elapsed_s;
+        if (lvl >= 2u) { th->tmt2_secs += elapsed_s; th->warn_secs += elapsed_s; }
+        if (lvl >= 3u) th->crit_secs += elapsed_s;
+    }
+}
+
+/* Assert-free, non-blocking live ASIC PVT ADC (0xa5000004/0x18/0x1c) + PCB I2C thermal manager.
+ * sync_wait=0: zero-wait single-step in FE_FeTask hot path; sync_wait=1: bounded <=5 ms refresh for SMART. */
+static __attribute__((noinline)) void zns_thermal_poll(int sync_wait) {
+    volatile struct zns_thermal_state *th = (volatile struct zns_thermal_state *)THERMAL_STATE_ADDR;
+    if (th->magic != THERMAL_MAGIC) return;
+    uint32_t t_sync0 = sync_wait ? gfrc_lo() : 0u;
+    do {
+        uint32_t now_s20 = gfrc_s20();
+        uint32_t dt_s20  = now_s20 - g_therm_last_s20;
+        uint32_t el_s    = (dt_s20 >= GFRC_S20_PER_SEC) ? (dt_s20 / GFRC_S20_PER_SEC) : 0u;
+        uint32_t age_ok  = now_s20 - g_therm_last_ok_s20;
+        if (g_therm_adc_st == 0u) {
+            if (el_s > 0u || (sync_wait && (th->samples_ok == 0u || age_ok >= 215u))) {
+                uint32_t st = mmio_read32(0xa500001cu);
+                if ((st & 1u) != 0u) mmio_write32(0xa500001cu, st | 1u);
+                mmio_write32(0xa5000004u, mmio_read32(0xa5000004u) | 1u);
+                g_therm_adc_t0 = gfrc_lo();
+                g_therm_adc_st = 1u;
+            }
+        } else if (g_therm_adc_st == 1u) {
+            if ((uint32_t)(gfrc_lo() - g_therm_adc_t0) >= (4u * GFRC_TICKS_PER_US)) {
+                mmio_write32(0xa5000004u, mmio_read32(0xa5000004u) & ~1u);
+                g_therm_adc_t0 = gfrc_lo();
+                g_therm_adc_st = 2u;
+            }
+        } else {
+            uint32_t st = mmio_read32(0xa500001cu);
+            if ((st & 1u) != 0u) {
+                mmio_write32(0xa500001cu, st | 1u);
+                uint32_t raw_adc = mmio_read32(0xa5000018u) & 0xFFFu;
+                if (raw_adc > 100u && raw_adc < 4090u) {
+                    int32_t q4 = (((int32_t)((raw_adc * 239u) / 4094u)) << 4) - 1212;
+                    int32_t ac = q4 >> 4;
+                    if (ac >= 0 && ac <= 125) {
+                        th->asic_q4      = q4;
+                        th->asic_c       = ac;
+                        th->last_raw_adc = raw_adc;
+                        if (ac > th->peak_asic_c) th->peak_asic_c = ac;
+                        th->samples_ok++;
+                        g_therm_last_ok_s20 = now_s20;
+                    }
+                }
+                g_therm_adc_st = 0u;
+            } else if ((uint32_t)(gfrc_lo() - g_therm_adc_t0) >= (6000u * GFRC_TICKS_PER_US)) {
+                th->samples_timeout++;
+                g_therm_adc_st = 0u;
+            }
+        }
+        if (el_s > 0u) {
+            g_therm_last_s20 += el_s * GFRC_S20_PER_SEC;
+            zns_thermal_eval(th, el_s);
+        }
+        if (!sync_wait || g_therm_adc_st == 0u) break;
+    } while ((uint32_t)(gfrc_lo() - t_sync0) < (5000u * GFRC_TICKS_PER_US));
+    if (sync_wait) zns_thermal_eval(th, 0u);
+}
+
+static __attribute__((noinline)) void zns_thermal_init(void) {
+    volatile struct zns_thermal_state *th = (volatile struct zns_thermal_state *)THERMAL_STATE_ADDR;
+    memzero((void *)th, sizeof(struct zns_thermal_state));
+    int32_t q4 = (int32_t)(int16_t)((fn_u32_1)0x20dd45d0u)(0u);
+    int32_t ac = (q4 != 0) ? (q4 >> 4) : 40;
+    if (ac < 0 || ac > 125) ac = 40;
+    int32_t bc = (int32_t)(int8_t)((fn_u32_0)0x20e2a204u)();
+    if (bc < 0 || bc > 125) bc = ac;
+    th->magic        = THERMAL_MAGIC;
+    th->asic_q4      = (q4 != 0) ? q4 : (ac << 4);
+    th->asic_c       = ac;
+    th->board_c      = bc;
+    th->comp_c       = (ac > bc) ? ac : bc;
+    th->peak_asic_c  = ac;
+    th->peak_board_c = bc;
+    g_therm_adc_st      = 0u;
+    g_therm_call_div    = 0u;
+    g_therm_last_s20    = gfrc_s20();
+    g_therm_last_ok_s20 = g_therm_last_s20 - GFRC_S20_PER_SEC;
+    zns_thermal_poll(1);
+}
+
 static int hw_dma_copy_len(uint32_t dst, uint32_t src, uint32_t len, uint32_t slot_id) {
     uint32_t enc_src[2] = {0u, 0u};
     uint32_t enc_dst[2] = {0u, 0u};
@@ -1040,109 +1239,30 @@ static int hw_dma_copy_4k(uint32_t dst, uint32_t src, uint32_t slot_id) {
 }
 
 typedef void (*fn_void_0)(void);
-struct hs0_dma_batch {
-    volatile uint32_t done;
-    volatile uint32_t err;
-};
-static uint16_t g_hs0_wr_bids[64];
 
-
-static void hs0_dma_done_cb(uint32_t token, uint32_t cookie, uint32_t status) {
-    (void)token;
-    struct hs0_dma_batch *b = (struct hs0_dma_batch *)cookie;
-    if (status != 0x0Bu) b->err = status;
-    b->done++;
-    __asm__ volatile ("dsync" ::: "memory");
-}
-
-static inline void hs0_dma_poll_if_needed(void) {
-    ((fn_void_1)0x00006728u)(0u);
-    ((void (*)(void))0x000065e0u)();
-}
-
-static __attribute__((noinline)) int hw_dma_submit_async_4k(uint32_t dst, uint32_t src, struct hs0_dma_batch *b,
-                                         uint32_t *issued, uint32_t max_in_flight) {
-    uint32_t enc_src[2] = { 0u, 0u };
-    uint32_t enc_dst[2] = { 0u, 0u };
-    FW_DMA_ENCODE_ADDR((uint32_t)enc_src, src);
-    FW_DMA_ENCODE_ADDR((uint32_t)enc_dst, dst);
-    while ((*issued - b->done) >= max_in_flight) {
-        hs0_dma_poll_if_needed();
-    }
-    for (uint32_t spin = 0u; spin < 32768u; spin++) {
-        uint32_t rc = FW_HW_MEM_DMA(enc_dst[0], enc_dst[1], 1u,
-                                    enc_src[0], enc_src[1], 1u,
-                                    4096u, (uint32_t)hs0_dma_done_cb, (uint32_t)b);
-        if (rc < 8u) {
-            (*issued)++;
-            return 1;
-        }
-        hs0_dma_poll_if_needed();
-    }
-    return FW_HW_MEM_DMA(enc_dst[0], enc_dst[1], 1u, enc_src[0], enc_src[1], 1u, 4096u, 0u, 0u) == 0x0Bu;
-}
-
-static void fast_copy_to_host_4k(uint32_t dst, uint32_t src, uint32_t slot_id) {
+static __attribute__((noinline)) void fast_copy_to_host_4k(uint32_t dst, uint32_t src, uint32_t slot_id) {
     volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
     uint32_t t0 = gfrc_lo();
-    uint32_t mode = mb->copy_mode;
-    if (mode == 2u) {
+    if (mb->copy_mode == 2u) {
         if (dst < 0x40000000u) FW_DCACHE_INV_RANGE(dst, 4096u);
-        if (hw_dma_copy_4k(dst, src, slot_id)) {
-            mb->prof_copy_ticks += (gfrc_lo() - t0);
-            return;
-        }
+        if (hw_dma_copy_4k(dst, src, slot_id)) { mb->prof_copy_ticks += (gfrc_lo() - t0); return; }
     }
-    if (src < 0x40000000u) {
-        FW_DCACHE_INV_RANGE(src, 4096u);
-    }
-    if (mode == 1u) {
-        FW_WORD_COPY(dst, src, 1024u);
-    } else {
-        memcopy((void *)dst, (const void *)src, 4096u);
-    }
+    if (src < 0x40000000u) FW_DCACHE_INV_RANGE(src, 4096u);
+    memcopy((void *)dst, (const void *)src, 4096u);
     FW_DCACHE_FLUSH_RANGE(dst, 4096u);
     mb->prof_copy_ticks += (gfrc_lo() - t0);
 }
-
 static void fast_zero_to_host_4k(uint32_t dst, uint32_t slot_id) {
-    volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
-    uint32_t t0 = gfrc_lo();
-    uint32_t mode = mb->copy_mode;
-    if (mode == 2u) {
-        FW_DCACHE_INV_RANGE(dst, 4096u);
-        if (hw_dma_copy_4k(dst, ZERO_PAGE_ADDR, slot_id)) {
-            mb->prof_copy_ticks += (gfrc_lo() - t0);
-            return;
-        }
-    }
-    if (mode == 1u) {
-        FW_WORD_ZERO(dst, 1024u);
-    } else {
-        memzero((void *)dst, 4096u);
-    }
-    FW_DCACHE_FLUSH_RANGE(dst, 4096u);
-    mb->prof_copy_ticks += (gfrc_lo() - t0);
+    fast_copy_to_host_4k(dst, ZERO_PAGE_ADDR, slot_id);
 }
-
-static void fast_copy_from_host_4k(uint32_t dst, uint32_t src, uint32_t slot_id) {
+static __attribute__((noinline)) void fast_copy_from_host_4k(uint32_t dst, uint32_t src, uint32_t slot_id) {
     volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
     uint32_t t0 = gfrc_lo();
-    uint32_t mode = mb->copy_mode;
-    if (mode == 2u) {
-        if (hw_dma_copy_4k(dst, src, slot_id)) {
-            mb->prof_copy_ticks += (gfrc_lo() - t0);
-            return;
-        }
+    if (mb->copy_mode == 2u && hw_dma_copy_4k(dst, src, slot_id)) {
+        mb->prof_copy_ticks += (gfrc_lo() - t0); return;
     }
-    if (src < 0x40000000u) {
-        FW_DCACHE_INV_RANGE(src, 4096u);
-    }
-    if (mode == 1u) {
-        FW_WORD_COPY(dst, src, 1024u);
-    } else {
-        memcopy((void *)dst, (const void *)src, 4096u);
-    }
+    if (src < 0x40000000u) FW_DCACHE_INV_RANGE(src, 4096u);
+    memcopy((void *)dst, (const void *)src, 4096u);
     mb->prof_copy_ticks += (gfrc_lo() - t0);
 }
 
@@ -1155,21 +1275,41 @@ static inline uint32_t get_dma_win_pages(void) {
 }
 
 /* Active-zone 64 KiB QLC wordline buffer pool (16 slots matching MAR = MOR = 16) */
-static void p6_init_oz_from_zt(uint32_t bidx, uint32_t z) {
+static inline void zone_die_to_tuple(uint32_t z, uint32_t die_in_grp, uint16_t *ch, uint16_t *ce, uint16_t *lun);
+static inline uint32_t p6_die_idx(uint16_t ch, uint16_t ce, uint16_t lun);
+static __attribute__((noinline)) void p6_init_oz_from_zt(uint32_t bidx, uint32_t z) {
     struct zone_state *zt = (struct zone_state *)ZONE_TABLE_ADDR;
     struct p6_oz_ctx *oz  = &g_p6_oz[bidx];
     oz->z         = z;
     oz->alloc_wp  = zt[z].wp;
-    oz->staged_wl = zt[z].foggy_end;
-    oz->foggy_sub = zt[z].foggy_end;
-    oz->fine_sub  = zt[z].fine_end;
-    for (uint32_t bm = 0u; bm < 16u; bm++) { oz->foggy_done_bm[bm] = 0u; oz->fine_done_bm[bm] = 0u; }
-    oz->err_st    = 0u;
-    oz->in_flight = 0u;
-    oz->cqe_head  = 0u;
-    oz->cqe_tail  = 0u;
+    oz->fine_end  = zt[z].fine_end;
+    oz->foggy_end = zt[z].foggy_end;
+    oz->staged_wl = oz->foggy_end;
+    oz->foggy_sub = oz->foggy_end;
+    oz->fine_sub  = oz->fine_end;
+    for (uint32_t bm = 0u; bm < 16u; bm++) {
+        oz->foggy_done_bm[bm] = 0u; oz->fine_done_bm[bm] = 0u;
+        oz->foggy_sub_bm[bm]  = 0u; oz->fine_sub_bm[bm]  = 0u;
+    }
+    oz->wbuf_mask[0]    = zt[z].wbuf_mask[0];
+    oz->wbuf_mask[1]    = zt[z].wbuf_mask[1];
+    oz->foggy_unsub_cnt = 0u;
+    oz->wal_dirty       = 0u;
+    oz->err_st          = 0u;
+    oz->in_flight       = 0u;
+    oz->cqe_head        = 0u;
+    oz->cqe_tail        = 0u;
+    if (z < ZNS_NUM_ZONES) {
+        const uint16_t *bmap = (const uint16_t *)ZONE_BLK_MAP_ADDR + z * ZNS_BLKS_PER_ZONE;
+        for (uint32_t k = 0u; k < ZNS_BLKS_PER_ZONE; k++) oz->blks[k] = (uint16_t)(bmap[k] >> 2);
+        for (uint32_t d = 0u; d < ZNS_ZONE_DIES; d++) {
+            uint16_t ch, ce, lun;
+            zone_die_to_tuple(z, d, &ch, &ce, &lun);
+            oz->die_id[d] = (uint8_t)p6_die_idx(ch, ce, lun);
+        }
+    }
     g_p6_oz_dirty_bm |= (uint16_t)(1u << bidx);
-    p6_oz_pre_reset(bidx);
+    p6_zc_reset(bidx);
 }
 
 static uint8_t alloc_zone_buf(uint32_t z) {
@@ -1195,7 +1335,7 @@ static void free_zone_buf(uint32_t z) {
         g_open_buf_bmp &= (uint16_t)~(1u << idx);
         g_p6_oz_dirty_bm &= (uint16_t)~(1u << idx);
         g_p6_oz[idx].z  = 0xFFFFFFFFu;
-        p6_oz_pre_reset(idx);
+        p6_zc_reset(idx);
     }
     zt[z].buf_idx   = 0xFFu;
     wbuf_clear(&zt[z]);
@@ -1257,7 +1397,7 @@ static inline uint16_t rel_wl_to_npg(uint32_t rel_wl) {
     return (uint16_t)(swl_to_wl96(rel_wl) << 2);
 }
 
-static uint32_t compute_fine_target(uint32_t fine_end, uint32_t foggy_end, int drain_all) {
+static __attribute__((noinline)) uint32_t compute_fine_target(uint32_t fine_end, uint32_t foggy_end, int drain_all) {
     if (drain_all || foggy_end >= ZNS_ZONE_SWLS) return foggy_end;
     if (fine_end >= foggy_end) return fine_end;
     /* Preserve N48R Deck-0 -> Deck-1 barrier across all 96 dies (swl 33,792 = wl 352) */
@@ -1359,7 +1499,7 @@ void zns_ipc294_signal(uint32_t bit) {
     ((fn_void_2)0x00017f1cu)(0x8001e7d8u, bit);
 }
 
-static int send_nand_erase_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t blk) {
+static __attribute__((noinline)) int send_nand_erase_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t blk) {
     uint8_t *msg = (uint8_t *)FW_IPC_ALLOC(1);
     if (!msg) return -1;
     memzero(msg, 32);
@@ -1389,7 +1529,7 @@ static int send_nand_erase_fast_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint
     return 0;
 }
 
-static int send_nand_read_fast_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t blk,
+static __attribute__((noinline)) int send_nand_read_fast_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t blk,
                                    uint16_t npg, uint8_t tag, uint8_t gen, uint8_t use_retry) {
     uint8_t *msg = (uint8_t *)FW_IPC_ALLOC(1);
     if (!msg) return -1;
@@ -1427,7 +1567,7 @@ static __attribute__((noinline)) void send_nand_read_batch_ipc(void) {
     }
 }
 
-static int send_nand_read_slc_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t blk,
+static __attribute__((noinline)) int send_nand_read_slc_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t blk,
                                   uint16_t npg, uint8_t tag, uint8_t gen) {
     uint8_t *msg = (uint8_t *)FW_IPC_ALLOC(1);
     if (!msg) return -1;
@@ -1448,25 +1588,37 @@ static int send_nand_read_slc_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16
 
 /* Sends ONE IPC 776 (magic=0xA8 Fine/Edge bit18=0, or 0xA9 Foggy Pass-1 bit18=1) for a 256 KiB 4-plane super-WL */
 static uint8_t g_hs2_clean_active;
-static int send_nand_write_mp4_pre_ipc(uint16_t ch, uint16_t ce, uint16_t lun, const uint16_t sblks[4],
+static __attribute__((noinline)) int send_nand_write_mp4_pre_ipc(uint16_t ch, uint16_t ce, uint16_t lun, const uint16_t sblks[4],
                                        uint16_t npg_base, uint32_t dram_buf_256k, uint8_t tag,
                                        uint8_t gen, uint8_t is_foggy, uint16_t pre_slot) {
-    uint8_t *msg = (uint8_t *)FW_IPC_ALLOC(1);
-    if (!msg) return -1;
-    memzero(msg, 32);
-    *(uint32_t *)(msg + 0) = 0xFFFFFFFFu;
-    msg[4] = 8u;
-    msg[5] = is_foggy ? 0xA9u : 0xA8u;
-    msg[6] = tag;
-    msg[7] = gen;
-    uint16_t *p = (uint16_t *)(msg + 8);
-    p[0] = (pre_slot < PRE_BID_SLOTS) ? (uint16_t)((ch & 0xFFu) | 0x8000u | ((pre_slot & 0x7Fu) << 8)) : ch;
-    p[1] = ce; p[2] = lun; p[3] = npg_base;
-    p[4] = sblks[0]; p[5] = sblks[1]; p[6] = sblks[2]; p[7] = sblks[3];
-    *(uint32_t *)(msg + 24) = dram_buf_256k;
+    /* Lockless 128-entry on-chip SRAM HS2_BATCH_RING (0x1006E000): zero per-pass RTOS IPC 776 overhead! */
+    uint32_t br   = HS2_BATCH_RING_BASE;
+    uint32_t head = mmio_r(br, 0);
+    uint32_t tail = mmio_r(br, 4);
+    if ((uint32_t)(tail - head) >= 120u) return -1;
+    uint32_t ent  = br + 64u + (tail & HS2_BATCH_RING_MASK) * 20u;
+    uint32_t psl  = (pre_slot < PRE_BID_SLOTS) ? (uint32_t)pre_slot : 0xFFu;
+    mmio_w(ent, 0,  (is_foggy ? 0xA9u : 0xA8u) | ((uint32_t)tag << 8) | ((uint32_t)gen << 16) | (psl << 24));
+    mmio_w(ent, 4,  (ch & 7u) | ((ce & 7u) << 4) | ((lun & 3u) << 8) | ((uint32_t)npg_base << 16));
+    mmio_w(ent, 8,  (uint32_t)sblks[0] | ((uint32_t)sblks[1] << 16));
+    mmio_w(ent, 12, (uint32_t)sblks[2] | ((uint32_t)sblks[3] << 16));
+    mmio_w(ent, 16, dram_buf_256k);
+    __asm__ volatile ("dmb 3" ::: "memory");
+    tail++;
+    mmio_w(br, 4, tail);
+    __asm__ volatile ("dmb 3" ::: "memory");
     g_hs2_clean_active = 1u;
-    FW_IPC_SEND(776u, (uint32_t)msg, 32u);
     g_p6_hs2_tx_cnt++;
+    if (mmio_r(br, 8) == 0u) {
+        uint8_t *msg = (uint8_t *)FW_IPC_ALLOC(1);
+        if (msg) {
+            mmio_w(br, 8, 1u);
+            __asm__ volatile ("dmb 3" ::: "memory");
+            *(uint32_t *)(msg + 0) = 0xFFFFFFFFu;
+            msg[4] = 8u; msg[5] = 0xAFu; msg[6] = 0u; msg[7] = 0u;
+            FW_IPC_SEND(776u, (uint32_t)msg, 32u);
+        }
+    }
     return 0;
 }
 static int send_nand_write_mp4_ipc(uint16_t ch, uint16_t ce, uint16_t lun, const uint16_t sblks[4],
@@ -1509,7 +1661,7 @@ static int send_hs2_trim_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t wl
     g_p6_hs2_tx_cnt++;
     return 0;
 }
-static int send_nand_write_slc_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t blk,
+static __attribute__((noinline)) int send_nand_write_slc_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t blk,
                                    uint16_t npg, uint32_t dram_buf_16k, uint8_t tag, uint8_t gen) {
     uint8_t *msg = (uint8_t *)FW_IPC_ALLOC(1);
     if (!msg) return -1;
@@ -1526,60 +1678,7 @@ static int send_nand_write_slc_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint1
     g_p6_hs2_tx_cnt++;
     return 0;
 }
-static int send_nand_erase_mp4_ipc(uint16_t ch, uint16_t ce, uint16_t lun, uint16_t sblk,
-                                   uint8_t is_qlc, uint8_t tag, uint8_t gen) {
-    uint8_t *msg = (uint8_t *)FW_IPC_ALLOC(1);
-    if (!msg) return -1;
-    memzero(msg, 32);
-    *(uint32_t *)(msg + 0) = 0xFFFFFFFFu;
-    msg[4] = 8u;
-    msg[5] = 0xAEu; /* 4-plane erase (excl=0) */
-    msg[6] = tag;
-    msg[7] = gen;
-    uint16_t *p = (uint16_t *)(msg + 8);
-    p[0] = ch; p[1] = ce; p[2] = lun; p[3] = sblk; p[4] = is_qlc ? 1u : 0u;
-    FW_IPC_SEND(776u, (uint32_t)msg, 32u);
-    g_p6_hs2_tx_cnt++;
-    return 0;
-}
 
-static int hs2_batch_push(uint8_t magic, uint8_t tag, uint8_t gen, uint8_t pre_slot,
-                          uint16_t ch, uint16_t ce, uint16_t lun, uint16_t npg,
-                          const uint16_t sblks[4], uint32_t dram_buf) {
-    uint32_t br   = HS2_BATCH_RING_BASE;
-    uint32_t head = mmio_r(br, 0u);
-    uint32_t tail = mmio_r(br, 4u);
-    if ((uint32_t)(tail - head) >= 120u) return -1;
-    uint32_t ent  = br + 64u + (tail & HS2_BATCH_RING_MASK) * 20u;
-    mmio_w(ent, 0u,  (uint32_t)magic | ((uint32_t)tag << 8) | ((uint32_t)gen << 16) | ((uint32_t)pre_slot << 24));
-    mmio_w(ent, 4u,  ((uint32_t)ch & 7u) | (((uint32_t)ce & 7u) << 4) | (((uint32_t)lun & 3u) << 8) | ((uint32_t)npg << 16));
-    mmio_w(ent, 8u,  (uint32_t)sblks[0] | ((uint32_t)sblks[1] << 16));
-    mmio_w(ent, 12u, (uint32_t)sblks[2] | ((uint32_t)sblks[3] << 16));
-    mmio_w(ent, 16u, dram_buf);
-    __asm__ volatile ("dsync" ::: "memory");
-    mmio_w(br, 4u, tail + 1u);
-    g_hs2_clean_active = 1u;
-    return 0;
-}
-
-static void hs2_batch_ring_doorbell(void) {
-    uint32_t br = HS2_BATCH_RING_BASE;
-    __asm__ volatile ("dsync" ::: "memory");
-    if (mmio_r(br, 8u) == 0u) {
-        mmio_w(br, 8u, 1u);
-        __asm__ volatile ("dsync" ::: "memory");
-        uint8_t *msg = (uint8_t *)FW_IPC_ALLOC(1);
-        if (msg) {
-            memzero(msg, 32);
-            *(uint32_t *)(msg + 0) = 0xFFFFFFFFu;
-            msg[4] = 8u;
-            msg[5] = 0xAFu;
-            FW_IPC_SEND(776u, (uint32_t)msg, 32u);
-        } else {
-            mmio_w(br, 8u, 0u);
-        }
-    }
-}
 
 static inline void wal_dirty_set(uint32_t z) {
     if (z < ZNS_NUM_ZONES) {
@@ -1587,7 +1686,7 @@ static inline void wal_dirty_set(uint32_t z) {
     }
 }
 
-static uint32_t wal_crc32(const uint8_t *data, uint32_t len) {
+static __attribute__((noinline)) uint32_t wal_crc32(const uint8_t *data, uint32_t len) {
     static const uint32_t tbl[16] = {
         0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
         0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
@@ -1646,59 +1745,19 @@ static void scrub_pool_meta(uint32_t buf_base) {
 static void zns_read_chunk_done_cb(uint32_t unused_r0, uint32_t slot_id);
 
 static void zns_finish_rd_batch_step(void) {
-    volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
-    while (g_rd_batch_dma_idx < g_rd_batch_cnt) {
-        uint32_t idx = g_rd_batch_dma_idx;
-        struct rd_batch_item *it = &g_rd_batch[idx];
-        if (it->err_st != 0u) {
-            zns_fail_slot_one(it->slot_id, it->is_q2, NVME_SC_UNRECOVERED_READ);
-            g_rd_batch_dma_idx++;
-            continue;
-        }
-        if (mb->nand_mode && g_rd_nlba <= g_cur_win) {
-            /* Deferred single-slot HostDMA alloc (<= 33 of 64 shared nodes -> never starves Admin C1!) */
-            uint32_t nbytes = it->nlb << 12;
-            uint32_t apgs   = (it->nlb < 2u) ? 2u : it->nlb;
-            uint32_t *sqe   = (uint32_t *)(SQE_SRAM_BASE + ((uint32_t)it->slot_id << 6));
-            sqe[0x28 / 4]   = nbytes;
-            if (!FW_HOST_DMA_ALLOC(it->slot_id, apgs << 12, nbytes)) {
-                zns_fail_slot_one(it->slot_id, it->is_q2, NVME_SC_INTERNAL_ERROR);
-                g_rd_batch_dma_idx++;
-                continue;
-            }
-            for (uint32_t i = 0; i < it->nlb; i++) {
-                uint32_t dst = FW_HOST_DMA_GETBUF(it->slot_id, i);
-                uint32_t src = RD_STAGE_BUF_BASE + (((uint32_t)it->buf_lba_off + i) << 12);
-                fast_copy_to_host_4k(dst, src, it->slot_id);
-            }
-        }
-        g_t_dma_start = gfrc_lo();
-        FW_REG_DMA_CB((uint32_t)zns_read_chunk_done_cb, it->slot_id);
-        FW_HOST_DMA_XFER(it->slot_id, (g_rd_batch_cnt == 1u && g_rd_nlba > g_cur_win) ? g_rd_off : 0u);
+    if (g_nand.err_st != 0u) {
+        zns_fail_active_slot(g_nand.slot_id, NVME_SC_UNRECOVERED_READ);
         return;
     }
-    g_rd_batch_cnt     = 0u;
-    g_rd_batch_dma_idx = 0u;
-    g_io_busy          = 0u;
-    zns_pump_queue();
+    g_t_dma_start = gfrc_lo();
+    FW_REG_DMA_CB((uint32_t)zns_read_chunk_done_cb, g_nand.slot_id);
+    FW_HOST_DMA_XFER(g_nand.slot_id, g_rd_off);
 }
 
 static void zns_read_chunk_done_cb(uint32_t unused_r0, uint32_t slot_id) {
     (void)unused_r0;
     volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
     mb->prof_dma_ticks += (gfrc_lo() - g_t_dma_start);
-    if (mb->nand_mode && g_rd_nlba <= g_cur_win && g_rd_batch_cnt > 0u) {
-        uint32_t idx = g_rd_batch_dma_idx;
-        struct rd_batch_item *it = &g_rd_batch[idx];
-        for (uint32_t i = 0; i < it->nlb; i++) {
-            scrub_pool_meta(FW_HOST_DMA_GETBUF(slot_id, i));
-        }
-        smart_add_rd_lbas(it->nlb);
-        zns_complete_slot(slot_id, it->is_q2);
-        g_rd_batch_dma_idx = idx + 1u;
-        zns_finish_rd_batch_step();
-        return;
-    }
     uint32_t rem   = g_rd_nlba - g_rd_off;
     uint32_t win   = g_cur_win;
     uint32_t chunk = (rem > win) ? win : rem;
@@ -1710,7 +1769,6 @@ static void zns_read_chunk_done_cb(uint32_t unused_r0, uint32_t slot_id) {
         zns_start_read_chunk(slot_id);
         return;
     }
-    g_rd_batch_cnt = 0u;
     smart_add_rd_lbas(g_rd_nlba);
     zns_complete_slot(slot_id, g_cur_is_q2);
     g_io_busy = 0u;
@@ -1725,64 +1783,50 @@ static void kick_next_nand_read(void) {
 
     g_rd_pending = 0u;
     g_rd_n_slots = 0u;
-    uint32_t staged = (g_rd_nlba <= g_cur_win) ? 1u : 0u;
-    uint32_t bcnt   = (staged && g_rd_batch_cnt > 0u) ? g_rd_batch_cnt : 1u;
-    uint32_t tot_lbas = 0u;
-    for (uint32_t b = 0; b < bcnt; b++) {
-        uint64_t b_slba = staged ? g_rd_batch[b].slba : g_nand.slba;
-        uint32_t b_nlb  = staged ? g_rd_batch[b].nlb  : g_nand.nlba_total;
-        uint32_t b_slot = staged ? g_rd_batch[b].slot_id : g_nand.slot_id;
-        uint32_t b_off  = staged ? (uint32_t)g_rd_batch[b].buf_lba_off : 0u;
-        tot_lbas += b_nlb;
-        for (uint32_t i = 0; i < b_nlb; i++) {
-            uint64_t cur_lba = b_slba + (uint64_t)i;
-            uint32_t gpage   = (uint32_t)(cur_lba >> 2);
-            uint32_t cw      = (uint32_t)(cur_lba & 3u);
-            uint32_t z       = (uint32_t)(cur_lba >> ZNS_ZONE_SHIFT);
-            uint32_t cur_wl  = (uint32_t)(cur_lba >> 6);
-            uint32_t wl_lba  = (uint32_t)(cur_lba & 63u);
+    uint64_t b_slba = g_nand.slba;
+    uint32_t b_nlb  = g_nand.nlba_total;
+    uint32_t b_slot = g_nand.slot_id;
+    for (uint32_t i = 0; i < b_nlb; i++) {
+        uint64_t cur_lba = b_slba + (uint64_t)i;
+        uint32_t gpage   = (uint32_t)(cur_lba >> 2);
+        uint32_t cw      = (uint32_t)(cur_lba & 3u);
+        uint32_t z       = (uint32_t)(cur_lba >> ZNS_ZONE_SHIFT);
+        uint32_t cur_wl  = (uint32_t)(cur_lba >> 6);
+        uint32_t wl_lba  = (uint32_t)(cur_lba & 63u);
 
-            if (z >= ZNS_NUM_ZONES || cur_lba >= zt[z].written_end) {
-                uint32_t dst = staged ? (RD_STAGE_BUF_BASE + ((b_off + i) << 12)) : FW_HOST_DMA_GETBUF(b_slot, i);
-                fast_zero_to_host_4k(dst, b_slot);
-                continue;
-            }
-            uint32_t rel_wl = (uint32_t)((cur_lba & (uint64_t)ZNS_ZONE_MASK) >> 6);
-            if (zt[z].buf_idx < ZNS_OPEN_BUFS &&
-                ((rel_wl >= zt[z].fine_end && rel_wl < zt[z].foggy_end) ||
-                 (wbuf_any(&zt[z]) && zt[z].wbuf_wl == cur_wl && wbuf_test(&zt[z], wl_lba)))) {
-                uint32_t dst = staged ? (RD_STAGE_BUF_BASE + ((b_off + i) << 12)) : FW_HOST_DMA_GETBUF(b_slot, i);
-                fast_copy_to_host_4k(dst, FOGGY_BUF(zt[z].buf_idx, rel_wl) + (wl_lba << 12), b_slot);
-                continue;
-            }
-            uint32_t found = RD_PIPE_MAX;
-            for (uint32_t t = 0; t < g_rd_n_slots; t++) {
-                if (g_rd_pipe[t].gpage == gpage && g_rd_pipe[t].n_lbas < 4u) {
-                    found = t;
-                    break;
-                }
-            }
-            if (found < RD_PIPE_MAX) {
-                uint32_t idx = g_rd_pipe[found].n_lbas;
-                g_rd_pipe[found].bidx[idx]    = (uint8_t)b;
-                g_rd_pipe[found].dma_idx[idx] = (uint8_t)i;
-                g_rd_pipe[found].cw[idx]      = (uint8_t)cw;
-                g_rd_pipe[found].n_lbas       = (uint8_t)(idx + 1u);
-            } else if (g_rd_n_slots < RD_PIPE_MAX) {
-                uint32_t t = g_rd_n_slots++;
-                g_ipc_gen++;
-                g_rd_pipe[t].active     = 1u;
-                g_rd_pipe[t].gen        = g_ipc_gen;
-                g_rd_pipe[t].n_lbas     = 1u;
-                g_rd_pipe[t].retry_st   = 0u;
-                g_rd_pipe[t].gpage      = gpage;
-                g_rd_pipe[t].bidx[0]    = (uint8_t)b;
-                g_rd_pipe[t].dma_idx[0] = (uint8_t)i;
-                g_rd_pipe[t].cw[0]      = (uint8_t)cw;
-            }
+        if (z >= ZNS_NUM_ZONES || cur_lba >= zt[z].written_end) {
+            fast_zero_to_host_4k(FW_HOST_DMA_GETBUF(b_slot, i), b_slot);
+            continue;
+        }
+        uint32_t rel_wl = (uint32_t)((cur_lba & (uint64_t)ZNS_ZONE_MASK) >> 6);
+        if (zt[z].buf_idx < ZNS_OPEN_BUFS &&
+            ((rel_wl >= zt[z].fine_end && rel_wl < zt[z].foggy_end) ||
+             (wbuf_any(&zt[z]) && zt[z].wbuf_wl == cur_wl && wbuf_test(&zt[z], wl_lba)))) {
+            fast_copy_to_host_4k(FW_HOST_DMA_GETBUF(b_slot, i), FOGGY_BUF(zt[z].buf_idx, rel_wl) + (wl_lba << 12), b_slot);
+            continue;
+        }
+        uint32_t found = RD_PIPE_MAX;
+        for (uint32_t t = 0; t < g_rd_n_slots; t++) {
+            if (g_rd_pipe[t].gpage == gpage && g_rd_pipe[t].n_lbas < 4u) { found = t; break; }
+        }
+        if (found < RD_PIPE_MAX) {
+            uint32_t idx = g_rd_pipe[found].n_lbas;
+            g_rd_pipe[found].dma_idx[idx] = (uint8_t)i;
+            g_rd_pipe[found].cw[idx]      = (uint8_t)cw;
+            g_rd_pipe[found].n_lbas       = (uint8_t)(idx + 1u);
+        } else if (g_rd_n_slots < RD_PIPE_MAX) {
+            uint32_t t = g_rd_n_slots++;
+            g_ipc_gen++;
+            g_rd_pipe[t].active     = 1u;
+            g_rd_pipe[t].gen        = g_ipc_gen;
+            g_rd_pipe[t].n_lbas     = 1u;
+            g_rd_pipe[t].retry_st   = 0u;
+            g_rd_pipe[t].gpage      = gpage;
+            g_rd_pipe[t].dma_idx[0] = (uint8_t)i;
+            g_rd_pipe[t].cw[0]      = (uint8_t)cw;
         }
     }
-    g_nand.lba_done = tot_lbas;
+    g_nand.lba_done = b_nlb;
     if (g_rd_n_slots > 0u) {
         g_t_nand_start = gfrc_lo();
         for (uint32_t t = 0; t < g_rd_n_slots; t++) {
@@ -1794,10 +1838,6 @@ static void kick_next_nand_read(void) {
             } else {
                 g_rd_pipe[t].active = 0u;
                 if (g_nand.err_st == 0u) g_nand.err_st = 0xFFFEu;
-                for (uint32_t k = 0; k < g_rd_pipe[t].n_lbas; k++) {
-                    uint32_t bi = g_rd_pipe[t].bidx[k];
-                    if (bi < g_rd_batch_cnt && g_rd_batch[bi].err_st == 0u) g_rd_batch[bi].err_st = 0xFFFEu;
-                }
             }
         }
         if (g_rd_pending > 0u) return;
@@ -1807,7 +1847,6 @@ static void kick_next_nand_read(void) {
 
     g_nand.op = NAND_OP_IDLE;
     mb->dbg_nand_op = NAND_OP_IDLE;
-    g_rd_batch_dma_idx = 0u;
     zns_finish_rd_batch_step();
 }
 
@@ -1860,8 +1899,13 @@ static void kick_next_lazy_erase(void) {
 
 static inline uint32_t get_wr_pipe_cap(void) {
     uint32_t c = *(volatile uint32_t *)(BATCH_STATS_ADDR + 24u);
-    if (c == 0u) c = 77u; /* default: 77 concurrent 4-plane super-WLs = 308 subpages (max 320 hardware req_ids!) */
+    if (c == 0u) c = 240u; /* JIT 1-subpage-at-a-time: 1 req_id + 16 BDs + ~1 Pool-1 buf/die -> 240+ concurrent dies! */
     if (c > P6_WR_WL_PIPE_MAX) c = P6_WR_WL_PIPE_MAX;
+    uint32_t lvl = ((volatile struct zns_thermal_state *)THERMAL_STATE_ADDR)->throttle_lvl;
+    if (lvl != 0u) {
+        uint32_t tc = (lvl >= 3u) ? 2u : ((lvl == 2u) ? 12u : 48u);
+        if (c > tc) c = tc;
+    }
     return c;
 }
 
@@ -1869,6 +1913,11 @@ static inline uint32_t get_rd_pipe_cap(void) {
     uint32_t c = *(volatile uint32_t *)(BATCH_STATS_ADDR + 28u);
     if (c == 0u) c = 384u; /* default: 384 concurrent 16 KiB QLC pages across 8 ch (6.0+ GB/s!) */
     if (c > 416u) c = 416u; /* strict cap below HS3 488 req_id ceiling */
+    uint32_t lvl = ((volatile struct zns_thermal_state *)THERMAL_STATE_ADDR)->throttle_lvl;
+    if (lvl != 0u) {
+        uint32_t tc = (lvl >= 3u) ? 16u : ((lvl == 2u) ? 64u : 192u);
+        if (c > tc) c = tc;
+    }
     return c;
 }
 
@@ -2080,35 +2129,14 @@ static void kick_next_nand_write(void) {
         p6_init_oz_from_zt(zt[z].buf_idx, z);
     }
     wal_dirty_set(z);
-    if (g_cur_is_fua && mb->nand_mode && !mb->dry_run) {
-        g_wr_batch_cnt = 0u;
-        if (g_cur_is_append) {
-            ((uint32_t *)(SQE_SRAM_BASE + (slot << 6)))[0x20 / 4] = (uint32_t)(g_wr_slba & 0xFFFFFFFFu);
-            ((volatile uint32_t *)CQE_DW1_ADDR)[slot]             = (uint32_t)(g_wr_slba >> 32);
-        }
-        if (wal_commit_start(slot, g_cur_is_q2, 0)) return;
+    g_wr_batch_cnt = 0u;
+    if (g_cur_is_append) {
+        ((uint32_t *)(SQE_SRAM_BASE + (slot << 6)))[0x20 / 4] = (uint32_t)(g_wr_slba & 0xFFFFFFFFu);
+        ((volatile uint32_t *)CQE_DW1_ADDR)[slot]             = (uint32_t)(g_wr_slba >> 32);
     }
-
-    if (g_wr_batch_cnt > 0u) {
-        uint32_t cnt = g_wr_batch_cnt;
-        g_wr_batch_cnt = 0u;
-        for (uint32_t b = 0; b < cnt; b++) {
-            uint32_t bs = g_wr_batch[b].slot_id;
-            if (g_wr_batch[b].is_append) {
-                ((uint32_t *)(SQE_SRAM_BASE + (bs << 6)))[0x20 / 4] = (uint32_t)(g_wr_batch[b].slba & 0xFFFFFFFFu);
-                ((volatile uint32_t *)CQE_DW1_ADDR)[bs]             = (uint32_t)(g_wr_batch[b].slba >> 32);
-            }
-            smart_add_wr_lbas(g_wr_batch[b].nlb);
-            zns_complete_slot(bs, g_wr_batch[b].is_q2);
-        }
-    } else {
-        if (g_cur_is_append) {
-            ((uint32_t *)(SQE_SRAM_BASE + (slot << 6)))[0x20 / 4] = (uint32_t)(g_wr_slba & 0xFFFFFFFFu);
-            ((volatile uint32_t *)CQE_DW1_ADDR)[slot]             = (uint32_t)(g_wr_slba >> 32);
-        }
-        smart_add_wr_lbas(g_wr_nlba);
-        zns_complete_slot(slot, g_cur_is_q2);
-    }
+    if (g_cur_is_fua && mb->nand_mode && !mb->dry_run && wal_commit_start(slot, g_cur_is_q2, 0)) return;
+    smart_add_wr_lbas(g_wr_nlba);
+    zns_complete_slot(slot, g_cur_is_q2);
     g_io_busy = 0u;
     zns_pump_queue();
 }
@@ -2221,6 +2249,7 @@ static inline int p6_is_idle(void) {
     if (*(volatile uint32_t *)(BATCH_STATS_ADDR + 0xE8u) != 0u && g_p6_oz_dirty_bm != 0u) return 0;
     return g_p6_rd_dma_cnt == 0u &&
            g_p6_rd_hs1_cnt == 0u &&
+           g_p6_wr_hs1_cnt == 0u &&
            g_p6_wr_dma_cnt == 0u &&
            g_p6_rd_active == 0u &&
            g_p6_rd_pending == 0u &&
@@ -2282,6 +2311,7 @@ static void p6_oz_try_complete_cqes(uint32_t bidx) {
     uint64_t zslba   = (uint64_t)z << ZNS_ZONE_SHIFT;
     uint64_t end_lba = zslba + (uint64_t)ZNS_ZONE_LBAS;
 
+    uint32_t wr_wb = *(volatile uint32_t *)(BATCH_STATS_ADDR + 0xE8u);
     while (oz->cqe_head != oz->cqe_tail) {
         struct p6_wr_cqe *it = &oz->cqe_q[oz->cqe_head & (OZ_CQE_Q_SIZE - 1u)];
         if (oz->err_st != 0u) {
@@ -2291,10 +2321,9 @@ static void p6_oz_try_complete_cqes(uint32_t bidx) {
             if (g_p6_wr_slots_active > 0u) g_p6_wr_slots_active--;
             continue;
         }
-        uint32_t wr_wb = *(volatile uint32_t *)(BATCH_STATS_ADDR + 0xE8u);
-        if (wr_wb ? (oz->staged_wl < it->need_wl) : (zt[z].foggy_end < it->need_wl)) break;
+        if (wr_wb ? (oz->staged_wl < it->need_wl) : (oz->foggy_end < it->need_wl)) break;
         int is_full = (it->end_lba_rel >= ZNS_ZONE_LBAS) ? 1 : 0;
-        if (is_full && (zt[z].fine_end < (ZNS_ZONE_LBAS >> 6) || oz->in_flight > 0u)) break;
+        if (is_full && (oz->fine_end < (ZNS_ZONE_LBAS >> 6) || oz->in_flight > 0u)) break;
 
         if (is_full) {
             zt[z].wp          = end_lba;
@@ -2306,7 +2335,7 @@ static void p6_oz_try_complete_cqes(uint32_t bidx) {
             zt[z].wp          = new_wp;
             zt[z].written_end = new_wp;
         }
-        wal_dirty_set(z);
+        if (!oz->wal_dirty) { oz->wal_dirty = 1u; wal_dirty_set(z); }
         if (it->is_append) {
             uint64_t cqe_slba = zslba + (uint64_t)it->slba_rel;
             ((uint32_t *)(SQE_SRAM_BASE + ((uint32_t)it->slot_id << 6)))[0x20 / 4] =
@@ -2315,7 +2344,11 @@ static void p6_oz_try_complete_cqes(uint32_t bidx) {
         }
         uint16_t sid = it->slot_id;
         uint8_t  iq2 = it->is_q2;
-        smart_add_wr_lbas(it->end_lba_rel - it->slba_rel);
+        g_wr_lbas_sram += (it->end_lba_rel - it->slba_rel);
+        if (g_wr_lbas_sram >= 1024u || is_full) {
+            smart_add_wr_lbas(g_wr_lbas_sram);
+            g_wr_lbas_sram = 0u;
+        }
         oz->cqe_head++;
         if (g_p6_wr_slots_active > 0u) g_p6_wr_slots_active--;
         zns_complete_slot(sid, iq2);
@@ -2393,10 +2426,6 @@ static int zns_host_dma_alloc_0copy(uint32_t slot_id, uint32_t nbytes, struct p6
         }
     }
 
-    volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
-    uint32_t use_async = (mb->copy_mode == 2u && *(volatile uint32_t *)(BATCH_STATS_ADDR + 100u) != 0u) ? 1u : 0u;
-    struct hs0_dma_batch hdb = { 0u, 0u };
-    uint32_t dma_issued = 0u;
     uint32_t need = (rc->nlb < 2u) ? 2u : rc->nlb;
     uint32_t l_dat = rec + 0x18u;
     uint32_t owned_bm = 0u;
@@ -2436,7 +2465,6 @@ static int zns_host_dma_alloc_0copy(uint32_t slot_id, uint32_t nbytes, struct p6
         if (!node) {
             if (bd != 0xFFFFu) ((fn_void_1)0x000159fcu)(bd);
             if (!is_owned && bid != 0xFFFFu) mmio_write32(0xa3040000u, bid);
-            while (hdb.done < dma_issued) hs0_dma_poll_if_needed();
             uint32_t cur = *(uint32_t *)(l_dat + 4u);
             for (uint32_t j = 0u; j < n_att && cur != l_dat; j++) {
                 if (j < 32u && (owned_bm & (1u << j)) != 0u) {
@@ -2465,12 +2493,7 @@ static int zns_host_dma_alloc_0copy(uint32_t slot_id, uint32_t nbytes, struct p6
                     src = FOGGY_BUF(bidx, rel_wl) + (wl_lba << 12);
                 }
             }
-            if (use_async) {
-                if (!hw_dma_submit_async_4k(dst, src, &hdb, &dma_issued, 6u)) {
-                    if (src == ZERO_PAGE_ADDR) fast_zero_to_host_4k(dst, slot_id);
-                    else fast_copy_to_host_4k(dst, src, slot_id);
-                }
-            } else if (src == ZERO_PAGE_ADDR) {
+            if (src == ZERO_PAGE_ADDR) {
                 fast_zero_to_host_4k(dst, slot_id);
             } else {
                 fast_copy_to_host_4k(dst, src, slot_id);
@@ -2493,30 +2516,6 @@ static int zns_host_dma_alloc_0copy(uint32_t slot_id, uint32_t nbytes, struct p6
         n_att++;
     }
     __asm__ volatile ("dsync" ::: "memory");
-    while (hdb.done < dma_issued) {
-        hs0_dma_poll_if_needed();
-    }
-    if (hdb.err != 0u) {
-        uint32_t cur = *(uint32_t *)(l_dat + 4u);
-        for (uint32_t j = 0u; j < n_att && j < rc->nlb && cur != l_dat; j++) {
-            if ((owned_bm & (1u << j)) == 0u) {
-                uint32_t bid = *(uint32_t *)(cur + 8u) >> 16;
-                uint32_t dst = 0x20000000u + bid * 0x1300u;
-                uint32_t src = ZERO_PAGE_ADDR;
-                if (rc->lba_kind[j] != 1u) {
-                    uint64_t cur_lba = rc->slba + (uint64_t)j;
-                    uint32_t z       = (uint32_t)(cur_lba >> ZNS_ZONE_SHIFT);
-                    uint32_t wl_lba  = (uint32_t)(cur_lba & 63u);
-                    uint32_t rel_wl  = (uint32_t)((cur_lba & (uint64_t)ZNS_ZONE_MASK) >> 6);
-                    uint8_t  bidx    = (z < ZNS_NUM_ZONES) ? zt[z].buf_idx : 0xFFu;
-                    if (bidx < ZNS_OPEN_BUFS) src = FOGGY_BUF(bidx, rel_wl) + (wl_lba << 12);
-                }
-                if (src == ZERO_PAGE_ADDR) fast_zero_to_host_4k(dst, slot_id);
-                else fast_copy_to_host_4k(dst, src, slot_id);
-            }
-            cur = *(uint32_t *)(cur + 4u);
-        }
-    }
     *(uint16_t *)(rec + 0x26u) = err_out;
     return 1;
 }
@@ -2547,7 +2546,7 @@ static inline void smart_flush_rd_lbas(void) {
 
 
 static __attribute__((noinline)) uint32_t zns_drain_hs1_cq(void) {
-    if (g_p6_rd_hs1_cnt == 0u) return 0u;
+    if (g_p6_rd_hs1_cnt == 0u && g_p6_wr_hs1_cnt == 0u) return 0u;
     uint32_t fr = HS1_FAST_RING_ADDR;
     uint32_t p = mmio_r(fr, 8);
     uint32_t c = g_hs1_cq_cons;
@@ -2555,13 +2554,24 @@ static __attribute__((noinline)) uint32_t zns_drain_hs1_cq(void) {
     __asm__ volatile ("dmb 3" ::: "memory");
     uint32_t did = 0u;
     while (c != p) {
-        uint32_t w0      = mmio_read32(HS1_FAST_RING_ADDR + 0x210u + ((c & HS1_RING_MASK) << 3));
-        uint32_t slot_id = w0 & 0xFFFFu;
-        uint32_t ci      = (w0 >> 16) & 0xFFu;
-        uint32_t is_q2   = (w0 >> 24) & 0xFFu;
+        uint32_t cqa     = HS1_FAST_RING_ADDR + 0x210u + ((c & HS1_RING_MASK) << 3);
+        uint32_t w0      = mmio_read32(cqa);
+        uint32_t slot_id = w0 & 0x7FFFu;
+        uint32_t is_wr   = (w0 >> 15) & 1u;
+        uint32_t ci         = (w0 >> 16) & 0xFFu;
+        uint32_t is_q2      = (w0 >> 24) & 1u;
+        uint32_t hs1_copied = (w0 >> 31) & 1u;
         c++;
-        if (ci < RD_CTX_MAX && g_p6_rd_ctx[ci].state == RD_STATE_HS1_DMA &&
-            g_p6_rd_ctx[ci].slot_id == (uint16_t)slot_id) {
+        if (is_wr) {
+            if (ci < P6_WR_DMA_SLOTS && g_p6_wr_dma[ci].active &&
+                g_p6_wr_dma[ci].slot_id == (uint16_t)slot_id) {
+                if (hs1_copied && (w0 & 0x40000000u) == 0u) g_p6_wr_dma[ci].is_append |= 0x40u;
+                p6_wr_dma_done_cb(0u, slot_id);
+                did++;
+            }
+        } else if (ci < RD_CTX_MAX && g_p6_rd_ctx[ci].state == RD_STATE_HS1_DMA &&
+                   g_p6_rd_ctx[ci].slot_id == (uint16_t)slot_id) {
+            smart_add_rd_lbas_fast(g_p6_rd_ctx[ci].nlb);
             g_p6_rd_ctx[ci].state = RD_STATE_FREE;
             bm64_set(g_p6_rd_free_ctx_bm, ci);
             if (g_p6_rd_active > 0u) g_p6_rd_active--;
@@ -2634,7 +2644,7 @@ static __attribute__((noinline)) uint32_t zns_try_submit_hs1_dma(struct p6_rd_ct
 static __attribute__((noinline)) void p6_pump_host_dma(void) {
     struct zone_state *zt = (struct zone_state *)ZONE_TABLE_ADDR;
     zns_drain_hs1_cq();
-    if (g_p6_rd_hs1_cnt == 0u) g_hs1_defer_for_wr = 0u;
+    if (g_p6_rd_hs1_cnt == 0u && g_p6_wr_hs1_cnt == 0u) g_hs1_defer_for_wr = 0u;
     uint32_t bm[2] = { g_p6_rd_wait_dma_bm[0], g_p6_rd_wait_dma_bm[1] };
     if (!bm64_any(bm)) return;
     uint32_t max_rd_dma = *(volatile uint32_t *)(BATCH_STATS_ADDR + 0xE0u);
@@ -2688,9 +2698,9 @@ static __attribute__((noinline)) void p6_pump_host_dma(void) {
                 continue;
             }
         }
-        if (g_p6_rd_hs1_cnt > 0u) {
+        if (g_p6_rd_hs1_cnt > 0u || g_p6_wr_hs1_cnt > 0u) {
             zns_drain_hs1_cq();
-            if (g_p6_rd_hs1_cnt > 0u) continue;
+            if (g_p6_rd_hs1_cnt > 0u || g_p6_wr_hs1_cnt > 0u) continue;
         }
         if (g_p6_rd_dma_cnt >= max_rd_dma ||
             (g_p6_rd_dma_cnt + g_p6_wr_dma_cnt) >= P6_MAX_CONC_TOT_DMA) continue;
@@ -3122,8 +3132,8 @@ static void p6_on_fast_erase_done(uint16_t st, uint8_t gen, uint32_t d) {
 }
 
 static __attribute__((noinline)) int p6_hw_pool_has_room_for_mp4(uint32_t queued_ipc) {
-    uint32_t q_cw  = queued_ipc << 6;
-    uint32_t q_req = queued_ipc << 2;
+    uint32_t q_cw  = queued_ipc << 4; /* 16 bufs/BDs per JIT subpage (128 margin covers rare 4-subpage edge WLs) */
+    uint32_t q_req = queued_ipc;
     uint32_t lim = mmio_read32(0xa304000cu);
     uint32_t u01 = mmio_read32(0xa3040010u);
     uint32_t u23 = mmio_read32(0xa3040040u);
@@ -3142,29 +3152,107 @@ static __attribute__((noinline)) int p6_hw_pool_has_room_for_mp4(uint32_t queued
     if (all > wp[2]) wp[2] = all;
     if (p1 + q_cw + 128u > p1m) { wp[4]++; return 0; }
     if (tot > 256u && (all + q_cw + 128u) > tot) { wp[4]++; return 0; }
-    if (((mmio_read32(0xa30a000cu) >> 15) & 0x7FFFu) + q_req + 4u > 319u) return 0;
+    if (((mmio_read32(0xa30a000cu) >> 15) & 0x7FFFu) + q_req + 8u > 319u) return 0;
     if ((mmio_read32(0xa305000cu) & 0x7FFFu) + q_cw + 128u > 0x1800u) return 0;
     return 1;
 }
-static __attribute__((noinline)) int p6_wr_has_room(uint32_t wcap) {
-    volatile uint32_t *wp = (volatile uint32_t *)(BATCH_STATS_ADDR + 0x100u);
-    if (g_p6_wr_pending > wp[0]) wp[0] = g_p6_wr_pending;
-    if (g_p6_wr_pending >= wcap) { wp[5]++; return 0; }
-    volatile struct hs2_ring_hdr *hs2_hdr = (volatile struct hs2_ring_hdr *)HS2_RING_BASE;
-    uint32_t q = (uint32_t)(g_p6_hs2_tx_cnt - hs2_hdr->rx_cnt);
-    if (q > wp[3]) wp[3] = q;
-    if (q >= 8u) { wp[6]++; return 0; }
-    return p6_hw_pool_has_room_for_mp4(q);
-}
 
 static int wal_arm_open_intent(void);
+static __attribute__((noinline)) void p6_kick_sram_ring(uint32_t base, uint8_t op) {
+    if (mmio_r(base, 0) != mmio_r(base, 4) && mmio_r(base, 8) == 0u) {
+        uint8_t *km = (uint8_t *)FW_IPC_ALLOC(1);
+        if (km) {
+            mmio_w(base, 8, 1u);
+            __asm__ volatile ("dmb 3" ::: "memory");
+            *(uint32_t *)(km + 0) = 0xFFFFFFFFu;
+            km[4] = 8u; km[5] = op; km[6] = 0u; km[7] = 0u;
+            FW_IPC_SEND(776u, (uint32_t)km, 32u);
+        }
+    }
+}
+static __attribute__((noinline)) int p6_submit_wr_wl(uint32_t bidx, uint32_t z, uint32_t w, uint8_t is_fine) {
+    struct p6_oz_ctx *oz = &g_p6_oz[bidx];
+    uint32_t wl_on_die  = swl_to_wl96(w);
+    uint32_t die_in_grp = w - ((wl_on_die << 6) + (wl_on_die << 5));
+    uint16_t ch, ce, lun;
+    zone_die_to_tuple(z, die_in_grp, &ch, &ce, &lun);
+    uint32_t die = p6_die_idx(ch, ce, lun);
+    if (p6_die_is_busy(die) || g_p6_rd_die_cnt[die] != 0u) return 0;
+    uint32_t tag = p6_wr_tag_alloc();
+    if (tag >= P6_WR_WL_PIPE_MAX) return -2;
+    const uint16_t *sblks = &oz->blks[die_in_grp << 2];
+    uint16_t npg = (uint16_t)(wl_on_die << 2);
+    uint8_t is_foggy = (!is_fine && is_qlc_2pass_npg(npg)) ? 1u : 0u;
+    uint16_t pslot = 0xFFFFu;
+    if (!is_fine) {
+        struct p6_zc_oz *pr = &g_zc[bidx];
+        uint32_t m = pr->valid_bm;
+        while (m) {
+            uint32_t idx = (uint32_t)__builtin_ctz(m);
+            m &= m - 1u;
+            uint32_t qwl = pr->q_wl[idx];
+            if (qwl == w) {
+                pslot = pr->q_slot[idx];
+                pr->valid_bm &= (uint16_t)~(1u << idx);
+                if (g_zc_retained_wls > 0u) g_zc_retained_wls--;
+                break;
+            } else if (qwl < oz->foggy_end) {
+                zc_slot_free_bids(pr->q_slot[idx]);
+                pr->valid_bm &= (uint16_t)~(1u << idx);
+                if (g_zc_retained_wls > 0u) g_zc_retained_wls--;
+            }
+        }
+        g_nand_wr_cnt_sram += 16u;
+    }
+    g_ipc_gen++;
+    struct p6_wr_pipe *wp = &g_p6_wr_pipe[tag];
+    wp->active   = 1u;
+    wp->gen      = g_ipc_gen;
+    wp->is_fine  = is_fine;
+    wp->oz_idx   = (uint8_t)bidx;
+    wp->die      = (uint16_t)die;
+    wp->pre_slot = pslot;
+    wp->z        = (uint16_t)z;
+    wp->rel_wl   = (uint16_t)w;
+    if (send_nand_write_mp4_pre_ipc(ch, ce, lun, sblks, npg,
+                                    FOGGY_BUF(bidx, w), (uint8_t)tag, g_ipc_gen, is_foggy, pslot) == 0) {
+        p6_die_set_busy(die);
+        uint32_t sbit = w & 511u;
+        if (is_fine) {
+            oz->fine_sub_bm[sbit >> 5] |= (1u << (sbit & 31u));
+            while (oz->fine_sub < oz->foggy_end) {
+                if (!is_qlc_2pass_npg(rel_wl_to_npg(oz->fine_sub))) { oz->fine_sub++; continue; }
+                uint32_t fb = oz->fine_sub & 511u;
+                if ((oz->fine_sub_bm[fb >> 5] & (1u << (fb & 31u))) == 0u) break;
+                oz->fine_sub_bm[fb >> 5] &= ~(1u << (fb & 31u));
+                oz->fine_sub++;
+            }
+        } else {
+            oz->foggy_sub_bm[sbit >> 5] |= (1u << (sbit & 31u));
+            while (oz->foggy_sub < oz->staged_wl) {
+                uint32_t fb = oz->foggy_sub & 511u;
+                if ((oz->foggy_sub_bm[fb >> 5] & (1u << (fb & 31u))) == 0u) break;
+                oz->foggy_sub_bm[fb >> 5] &= ~(1u << (fb & 31u));
+                oz->foggy_sub++;
+            }
+            if (oz->foggy_unsub_cnt > 0u) oz->foggy_unsub_cnt--;
+        }
+        oz->in_flight++;
+        g_p6_wr_pending++;
+        return 1;
+    }
+    if (pslot < PRE_BID_SLOTS) zc_slot_free_bids(pslot);
+    wp->active   = 0u;
+    wp->pre_slot = 0xFFFFu;
+    p6_wr_tag_free(tag);
+    return -1;
+}
 static void p6_pump_hs2_writes(void) {
     if (!g_p6_er_busy && g_p6_oz_dirty_bm == 0u) return;
-    volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
-    struct zone_state *zt = (struct zone_state *)ZONE_TABLE_ADDR;
     uint16_t *emask = (uint16_t *)ZONE_ERASED_MASK_ADDR;
     uint32_t wcap  = get_wr_pipe_cap();
     if (g_nand.op != NAND_OP_IDLE) return;
+    p6_kick_sram_ring(HS2_BATCH_RING_BASE, 0xAFu);
     /* Priority 1: Continue or start 8-die parallel per-sub_blk lazy erase without blocking other zones */
     if (g_p6_er_busy) {
         p6_kick_next_erase();
@@ -3178,7 +3266,6 @@ static void p6_pump_hs2_writes(void) {
             if (z >= ZNS_NUM_ZONES || oz->err_st != 0u || oz->foggy_sub >= oz->staged_wl) continue;
             uint32_t sb = swl_to_tier(oz->foggy_sub);
             if ((emask[z] & (1u << sb)) != 0u) {
-                /* Prefetch-erase next tier 1 tier ahead (on disjoint dies!) so 12-tier erase never stalls streaming */
                 uint32_t next_sb = ZNS_ZONE_TIERS;
                 for (uint32_t t = 1u; t < ZNS_ZONE_TIERS; t++) {
                     if (oz->staged_wl > ((t - 1u) << 3) && (emask[z] & (1u << t)) == 0u) { next_sb = t; break; }
@@ -3186,141 +3273,155 @@ static void p6_pump_hs2_writes(void) {
                 if (next_sb < ZNS_ZONE_TIERS) sb = next_sb;
                 else continue;
             }
-            g_p6_er_busy   = 1u;
-            g_p6_er_z      = z;
-            g_p6_er_sb     = sb;
-            g_p6_er_die    = 0u;
-            g_p6_er_oz     = i;
-            g_p6_er_err    = 0u;
-            g_p6_er_act_bm = 0u;
+            g_p6_er_busy = 1u; g_p6_er_z = z; g_p6_er_sb = sb; g_p6_er_die = 0u;
+            g_p6_er_oz = i; g_p6_er_err = 0u; g_p6_er_act_bm = 0u;
             for (uint32_t d = 0u; d < 8u; d++) g_p6_er_die_pl[d] = 0u;
             p6_kick_next_erase();
             break;
         }
     }
 
-    /* Priority 2 & 3: Continuous multi-zone sliding window across dirty open zones!
-     * Pace unread IPC 776 queue (g_p6_hs2_tx_cnt - hdr->rx_cnt) strictly < 16 (< 30 HS2 IPC pool)! */
+    /* Priority 2 & 3: Hoist MMIO + rx_cnt ONCE per sweep */
+    volatile struct hs2_ring_hdr *hs2_hdr = (volatile struct hs2_ring_hdr *)HS2_RING_BASE;
+    volatile uint32_t *wp = (volatile uint32_t *)(BATCH_STATS_ADDR + 0x100u);
+    uint32_t q     = (uint32_t)(g_p6_hs2_tx_cnt - hs2_hdr->rx_cnt);
+    uint32_t u01   = mmio_read32(0xa3040010u);
+    uint32_t u23   = mmio_read32(0xa3040040u);
+    uint32_t u45   = mmio_read32(0xa3040044u);
+    uint32_t u67   = mmio_read32(0xa3040048u);
+    uint32_t tot   = mmio_read32(0xa3040028u) & 0xFFFFu;
+    if (tot < 512u) tot = 2970u;
+    uint32_t p0    = u01 & 0x7FFFu;
+    uint32_t p1    = (u01 >> 15) & 0x7FFFu;
+    uint32_t all   = p0 + p1 +
+        (u23 & 0x1FFFu) + ((u23 >> 16) & 0x1FFFu) +
+        (u45 & 0x1FFFu) + ((u45 >> 16) & 0x1FFFu) +
+        (u67 & 0x1FFFu) + ((u67 >> 16) & 0x1FFFu);
+    uint32_t req_u = (mmio_read32(0xa30a000cu) >> 15) & 0x7FFFu;
+    uint32_t bd_u  = mmio_read32(0xa305000cu) & 0x7FFFu;
+    uint32_t p1m   = (mmio_read32(0xa304000cu) >> 15) & 0x7FFFu;
+    if (p1m < 256u) p1m = 256u;
+    if (g_p6_wr_pending > wp[0]) wp[0] = g_p6_wr_pending;
+    if (p1 > wp[1]) wp[1] = p1;
+    if (all > wp[2]) wp[2] = all;
+    if (q > wp[3]) wp[3] = q;
+
+    uint32_t p1_est  = p1 + (q << 4);
+    uint32_t tot_est = all + (q << 4);
+    uint32_t bd_est  = bd_u + (q << 4);
+    uint32_t req_est = req_u + q;
     int progress = 1;
-    int room_ok  = p6_wr_has_room(wcap);
+    int room_ok  = (g_p6_wr_pending < wcap && q < 64u &&
+                    (bd_est + 256u) <= 0x1800u && (req_est + 16u) <= 319u) ? 1 : 0;
+    if (!room_ok) {
+        if (g_p6_wr_pending >= wcap) wp[5]++;
+        else if (q >= 64u) wp[6]++;
+        else wp[4]++;
+    }
+    uint32_t hol_skips = 0u;
     uint16_t still_dirty = 0u;
+    uint8_t  zone_dead[2] = { 0u, 0u };
     while (progress && room_ok) {
         progress = 0;
         still_dirty = 0u;
-        /* Pass A: Ready Pass-2 FINE WLs (drains FOGGY_RING & finishes zones) */
-        for (uint32_t step = 0u; step < ZNS_OPEN_BUFS && room_ok; step++) {
-            uint32_t bidx = (g_p6_wr_rr + step) & (ZNS_OPEN_BUFS - 1u);
-            if ((g_open_buf_bmp & g_p6_oz_dirty_bm & (1u << bidx)) == 0u) continue;
-            struct p6_oz_ctx *oz = &g_p6_oz[bidx];
-            uint32_t z = oz->z;
-            if (z >= ZNS_NUM_ZONES || oz->err_st != 0u) continue;
-            uint64_t end_lba = (uint64_t)(z + 1u) << ZNS_ZONE_SHIFT;
-            int closing = (oz->alloc_wp >= end_lba && oz->staged_wl >= (ZNS_ZONE_LBAS >> 6)) ? 1 : 0;
-            uint32_t fine_tgt = compute_fine_target(zt[z].fine_end, zt[z].foggy_end, closing);
-            if (oz->fine_sub < zt[z].fine_end) oz->fine_sub = zt[z].fine_end;
-            while (oz->fine_sub < fine_tgt && !is_qlc_2pass_npg(rel_wl_to_npg(oz->fine_sub))) {
-                oz->fine_sub++;
-            }
-            if (oz->fine_sub >= fine_tgt) continue;
-            uint32_t w = oz->fine_sub;
-            uint16_t ch, ce, lun, npg, sblks[4];
-            map_swl_to_mp4(z, w, &ch, &ce, &lun, sblks, &npg);
-            uint32_t die = p6_die_idx(ch, ce, lun);
-            if (p6_die_is_busy(die) || g_p6_rd_die_cnt[die] != 0u) continue;
-            uint32_t tag = P6_WR_WL_PIPE_MAX;
-            for (uint32_t t = 0u; t < P6_WR_WL_PIPE_MAX; t++) {
-                if (!g_p6_wr_pipe[t].active) { tag = t; break; }
-            }
-            if (tag >= P6_WR_WL_PIPE_MAX) break;
-            g_ipc_gen++;
-            g_p6_wr_pipe[tag].active  = 1u;
-            g_p6_wr_pipe[tag].gen     = g_ipc_gen;
-            g_p6_wr_pipe[tag].is_fine = 1u;
-            g_p6_wr_pipe[tag].oz_idx   = (uint8_t)bidx;
-            g_p6_wr_pipe[tag].die      = (uint16_t)die;
-            g_p6_wr_pipe[tag].pre_slot = 0xFFFFu;
-            g_p6_wr_pipe[tag].z        = z;
-            g_p6_wr_pipe[tag].rel_wl   = w;
-            if (send_nand_write_mp4_ipc(ch, ce, lun, sblks, npg,
-                                        FOGGY_BUF(bidx, w), (uint8_t)tag, g_ipc_gen, 0u) == 0) {
-                p6_die_set_busy(die);
-                oz->fine_sub++;
-                oz->in_flight++;
-                g_p6_wr_pending++;
-                g_p6_wr_rr = (bidx + 1u) & (ZNS_OPEN_BUFS - 1u);
-                progress = 1;
-                still_dirty |= (uint16_t)(1u << bidx);
-                room_ok = p6_wr_has_room(wcap);
-            } else {
-                g_p6_wr_pipe[tag].active = 0u;
-                oz->err_st = 0xFFFEu;
-                p6_oz_try_complete_cqes(bidx);
-            }
-        }
-
-        /* Pass B: Ready Pass-1 FOGGY / Edge WLs across dirty open zones */
-        for (uint32_t step = 0u; step < ZNS_OPEN_BUFS && room_ok; step++) {
-            uint32_t bidx = (g_p6_wr_rr + step) & (ZNS_OPEN_BUFS - 1u);
-            if ((g_open_buf_bmp & g_p6_oz_dirty_bm & (1u << bidx)) == 0u) continue;
-            struct p6_oz_ctx *oz = &g_p6_oz[bidx];
-            uint32_t z = oz->z;
-            if (z >= ZNS_NUM_ZONES || oz->err_st != 0u || oz->foggy_sub >= oz->staged_wl) continue;
-            still_dirty |= (uint16_t)(1u << bidx);
-            uint32_t w = oz->foggy_sub;
-            if (w >= zt[z].fine_end + 480u) continue; /* never wrap 512-slot FOGGY_RING (96-die headroom above 384 lead!) */
-            uint32_t sb = swl_to_tier(w);
-            if ((emask[z] & (1u << sb)) == 0u) continue; /* awaiting lazy tier erase */
-            /* Preserve N48R Deck-0 -> Deck-1 barrier across all 24 dies (swl 8448 = wl 352) */
-            if (zt[z].fine_end < ZNS_DECK1_SWL && w >= ZNS_DECK1_SWL) continue;
-            uint16_t ch, ce, lun, npg, sblks[4];
-            map_swl_to_mp4(z, w, &ch, &ce, &lun, sblks, &npg);
-            uint32_t die = p6_die_idx(ch, ce, lun);
-            if (p6_die_is_busy(die) || g_p6_rd_die_cnt[die] != 0u) continue;
-            uint32_t tag = P6_WR_WL_PIPE_MAX;
-            for (uint32_t t = 0u; t < P6_WR_WL_PIPE_MAX; t++) {
-                if (!g_p6_wr_pipe[t].active) { tag = t; break; }
-            }
-            if (tag >= P6_WR_WL_PIPE_MAX) break;
-            uint8_t is_foggy = is_qlc_2pass_npg(npg) ? 1u : 0u;
-            g_ipc_gen++;
-            /* Pop matching zero-copy HostDMA->Pool-0 pre_slot for Pass-1 WL w (if staged) */
-            struct p6_oz_pre *pr = &g_oz_pre[bidx];
-            uint16_t pslot = 0xFFFFu;
-            while (pr->q_head != pr->q_tail && pr->q_wl[pr->q_head & 7u] < w) {
-                pre_slot_free_with_bids(pr->q_slot[pr->q_head & 7u]);
-                pr->q_head++;
-            }
-            if (pr->q_head != pr->q_tail && pr->q_wl[pr->q_head & 7u] == w) {
-                pslot = pr->q_slot[pr->q_head & 7u];
-                pr->q_head++;
-            }
-            g_p6_wr_pipe[tag].active   = 1u;
-            g_p6_wr_pipe[tag].gen      = g_ipc_gen;
-            g_p6_wr_pipe[tag].is_fine  = 0u;
-            g_p6_wr_pipe[tag].oz_idx   = (uint8_t)bidx;
-            g_p6_wr_pipe[tag].die      = (uint16_t)die;
-            g_p6_wr_pipe[tag].pre_slot = pslot;
-            g_p6_wr_pipe[tag].z        = z;
-            g_p6_wr_pipe[tag].rel_wl   = w;
-            mb->nand_wr_cnt += 16u;
-            if (send_nand_write_mp4_pre_ipc(ch, ce, lun, sblks, npg,
-                                            FOGGY_BUF(bidx, w), (uint8_t)tag, g_ipc_gen, is_foggy, pslot) == 0) {
-                p6_die_set_busy(die);
-                oz->foggy_sub++;
-                oz->in_flight++;
-                g_p6_wr_pending++;
-                g_p6_wr_rr = (bidx + 1u) & (ZNS_OPEN_BUFS - 1u);
-                progress = 1;
-                room_ok = p6_wr_has_room(wcap);
-            } else {
-                if (pslot < PRE_BID_SLOTS) pre_slot_free_with_bids(pslot);
-                g_p6_wr_pipe[tag].active = 0u;
-                g_p6_wr_pipe[tag].pre_slot = 0xFFFFu;
-                oz->err_st = 0xFFFEu;
-                p6_oz_try_complete_cqes(bidx);
+        for (uint32_t pass = 0u; pass < 2u && room_ok; pass++) {
+            for (uint32_t step = 0u; step < ZNS_OPEN_BUFS && room_ok; step++) {
+                uint32_t bidx = (g_p6_wr_rr + step) & (ZNS_OPEN_BUFS - 1u);
+                if ((g_open_buf_bmp & g_p6_oz_dirty_bm & (1u << bidx)) == 0u) continue;
+                if ((zone_dead[pass] & (1u << bidx)) != 0u) {
+                    if (pass == 1u && g_p6_oz[bidx].foggy_sub < g_p6_oz[bidx].staged_wl) still_dirty |= (uint16_t)(1u << bidx);
+                    continue;
+                }
+                struct p6_oz_ctx *oz = &g_p6_oz[bidx];
+                uint32_t z = oz->z;
+                if (z >= ZNS_NUM_ZONES || oz->err_st != 0u) continue;
+                uint32_t w_start, w_lim;
+                if (pass == 0u) {
+                    uint64_t end_lba = (uint64_t)(z + 1u) << ZNS_ZONE_SHIFT;
+                    int closing = (oz->alloc_wp >= end_lba && oz->staged_wl >= (ZNS_ZONE_LBAS >> 6)) ? 1 : 0;
+                    uint32_t fine_tgt = compute_fine_target(oz->fine_end, oz->foggy_end, closing);
+                    while (oz->fine_sub < oz->fine_end) {
+                        uint32_t fb = oz->fine_sub & 511u;
+                        oz->fine_sub_bm[fb >> 5] &= ~(1u << (fb & 31u));
+                        oz->fine_sub++;
+                    }
+                    while (oz->fine_sub < fine_tgt) {
+                        if (!is_qlc_2pass_npg(rel_wl_to_npg(oz->fine_sub))) { oz->fine_sub++; continue; }
+                        uint32_t fb = oz->fine_sub & 511u;
+                        if ((oz->fine_sub_bm[fb >> 5] & (1u << (fb & 31u))) == 0u) break;
+                        oz->fine_sub_bm[fb >> 5] &= ~(1u << (fb & 31u));
+                        oz->fine_sub++;
+                    }
+                    if (oz->fine_sub >= fine_tgt) { zone_dead[0] |= (uint8_t)(1u << bidx); continue; }
+                    w_start = oz->fine_sub;
+                    w_lim   = oz->fine_end + 96u;
+                    if (w_lim > fine_tgt) w_lim = fine_tgt;
+                } else {
+                    if (oz->foggy_sub >= oz->staged_wl) { zone_dead[1] |= (uint8_t)(1u << bidx); continue; }
+                    still_dirty |= (uint16_t)(1u << bidx);
+                    w_start = oz->foggy_sub;
+                    w_lim   = oz->foggy_end + 96u;
+                    if (w_lim > oz->staged_wl)        w_lim = oz->staged_wl;
+                    if (w_lim > oz->fine_end + 480u)  w_lim = oz->fine_end + 480u;
+                    if (oz->fine_end < ZNS_DECK1_SWL && w_lim > ZNS_DECK1_SWL) w_lim = ZNS_DECK1_SWL;
+                }
+                if (w_start >= w_lim) { zone_dead[pass] |= (uint8_t)(1u << bidx); continue; }
+                uint32_t wl0 = swl_to_wl96(w_start);
+                uint32_t dg  = w_start - ((wl0 << 6) + (wl0 << 5));
+                uint32_t did_z = 0u;
+                for (uint32_t w = w_start; w < w_lim; w++) {
+                    uint32_t cur_dg = dg;
+                    if (++dg >= 96u) dg = 0u;
+                    uint32_t sb = w & 511u;
+                    if (pass == 0u) {
+                        if (!is_qlc_2pass_npg(rel_wl_to_npg(w))) continue;
+                        if (((oz->fine_sub_bm[sb >> 5] | oz->fine_done_bm[sb >> 5]) & (1u << (sb & 31u))) != 0u) continue;
+                    } else {
+                        if (((oz->foggy_sub_bm[sb >> 5] | oz->foggy_done_bm[sb >> 5]) & (1u << (sb & 31u))) != 0u) continue;
+                        if ((emask[z] & (1u << (cur_dg >> 3))) == 0u) continue;
+                    }
+                    uint32_t die = oz->die_id[cur_dg];
+                    if (p6_die_is_busy(die) || g_p6_rd_die_cnt[die] != 0u) {
+                        hol_skips++;
+                        continue;
+                    }
+                    uint32_t npg_w   = rel_wl_to_npg(w);
+                    uint32_t is_jit  = ((npg_w >= 24u && npg_w < 1392u) || (npg_w >= 1432u && npg_w < 2792u)) ? 1u : 0u;
+                    uint32_t is_zc   = (pass == 1u && p6_zc_has_wl(bidx, w)) ? 1u : 0u;
+                    uint32_t need_bd = is_jit ? 16u : 64u;
+                    uint32_t need_b  = is_zc  ? 0u  : need_bd;
+                    uint32_t need_r  = is_jit ? 1u  : 4u;
+                    if ((!is_jit && q >= 8u) ||
+                        (need_b != 0u && ((p1_est + need_b + 192u) > p1m || (tot_est + need_b + 192u) > tot)) ||
+                        (bd_est + need_bd + 256u) > 0x1800u || (req_est + need_r + 16u) > 319u) {
+                        wp[4]++;
+                        if (pass == 0u) break;
+                        continue;
+                    }
+                    int rc = p6_submit_wr_wl(bidx, z, w, (pass == 0u) ? 1u : 0u);
+                    if (rc == 1) {
+                        q++;
+                        p1_est  += need_b;
+                        tot_est += need_b;
+                        bd_est  += need_bd;
+                        req_est += need_r;
+                        progress = 1;
+                        did_z = 1u;
+                        if (pass == 0u) still_dirty |= (uint16_t)(1u << bidx);
+                        room_ok = (g_p6_wr_pending < wcap && q < 64u &&
+                                   (bd_est + 256u) <= 0x1800u && (req_est + 16u) <= 319u) ? 1 : 0;
+                        break;
+                    } else if (rc < 0) {
+                        if (rc == -1) room_ok = 0;
+                        break;
+                    }
+                }
+                if (!did_z) zone_dead[pass] |= (uint8_t)(1u << bidx);
             }
         }
+        if (progress) g_p6_wr_rr = (g_p6_wr_rr + 1u) & (ZNS_OPEN_BUFS - 1u);
     }
+    if (hol_skips) wp[7] += hol_skips;
     if (room_ok && !g_p6_er_busy) {
         uint16_t rem = g_p6_oz_dirty_bm & g_open_buf_bmp;
         for (uint32_t i = 0u; i < ZNS_OPEN_BUFS && rem != 0u; i++) {
@@ -3333,10 +3434,11 @@ static void p6_pump_hs2_writes(void) {
                 if (oz->foggy_sub < oz->staged_wl) continue;
                 uint64_t end_lba = (uint64_t)(z + 1u) << ZNS_ZONE_SHIFT;
                 int closing = (oz->alloc_wp >= end_lba && oz->staged_wl >= (ZNS_ZONE_LBAS >> 6)) ? 1 : 0;
-                uint32_t ftgt = compute_fine_target(zt[z].fine_end, zt[z].foggy_end, closing);
-                if (oz->fine_sub < ftgt) continue;
+                uint32_t ftgt = compute_fine_target(oz->fine_end, oz->foggy_end, closing);
+                uint32_t fs   = (oz->fine_sub < oz->fine_end) ? oz->fine_end : oz->fine_sub;
+                while (fs < ftgt && !is_qlc_2pass_npg(rel_wl_to_npg(fs))) fs++;
+                if (fs >= ftgt) g_p6_oz_dirty_bm &= (uint16_t)~(1u << i);
             }
-            g_p6_oz_dirty_bm &= (uint16_t)~(1u << i);
         }
     }
 }
@@ -3348,26 +3450,36 @@ static void p6_wr_dma_done_cb(uint32_t unused_r0, uint32_t slot_id) {
     uint32_t widx = (slot_id < 512u) ? (uint32_t)g_p6_slot_wr_dma[slot_id] : P6_WR_DMA_SLOTS;
     if (widx >= P6_WR_DMA_SLOTS || !g_p6_wr_dma[widx].active) return;
     struct p6_wr_dma_slot *wd = &g_p6_wr_dma[widx];
-    mb->prof_dma_ticks += (gfrc_lo() - wd->t0);
+    if (g_wr_cnt_sram < 16u) mb->prof_dma_ticks += (gfrc_lo() - wd->t0);
 
     uint32_t bidx      = wd->oz;
     uint64_t slba      = wd->slba;
     uint32_t nlb       = wd->nlb;
     uint32_t is_q2     = wd->is_q2;
-    uint32_t is_append = wd->is_append;
-    wd->active         = 0u;
+    uint32_t via_hs1    = (wd->is_append >> 7) & 1u;
+    uint32_t hs1_copied = (wd->is_append >> 6) & 1u;
+    uint32_t hs1_kept   = (wd->is_append >> 5) & 1u;
+    uint32_t is_append  = wd->is_append & 1u;
+    wd->active          = 0u;
     struct p6_oz_ctx *oz = &g_p6_oz[bidx];
     uint32_t z = oz->z;
-
-    /* Direct O(nlb) HostDMA -> FOGGY_BUF(bidx, rel_wl) staging with 6-way async HW-DMA! */
-    uint32_t rec  = FW_SLOT_LOOKUP(0x10029160u, slot_id);
-    uint32_t node = rec + 0x18u;
-    uint32_t opt_dis = ((volatile uint32_t *)BATCH_STATS_ADDR)[75];
-    uint32_t pre_en  = ((opt_dis & 2u) != 0u) ? 1u : 0u; /* default OFF: APEX burst hits 576 MB/s w/ zero Pool-0 pressure */
-    uint32_t u01 = pre_en ? mmio_read32(0xa3040010u) : 0xFFFFFFFFu;
-    uint32_t p0_used  = u01 & 0x7FFFu;
-    uint32_t tot_used = p0_used + ((u01 >> 15) & 0x7FFFu);
-    struct p6_oz_pre *pr = &g_oz_pre[bidx];
+    struct p6_zc_oz *pr = &g_zc[bidx];
+    if (via_hs1 && !hs1_copied) {
+        /* HS1 self-alloc or DMAC CH1 error: HS1 already freed its own BDs/BIDs! */
+        uint32_t rel_wl_err = (uint32_t)((slba & (uint64_t)ZNS_ZONE_MASK) >> 6);
+        if (hs1_kept && pr->acc_slot < PRE_BID_SLOTS && pr->acc_wl == rel_wl_err) {
+            zc_slot_free_bids_n(pr->acc_slot, pr->acc_cnt);
+            if (g_zc_retained_wls > 0u) g_zc_retained_wls--;
+            pr->acc_slot = 0xFFu; pr->acc_wl = 0xFFFFFFFFu; pr->acc_cnt = 0u;
+        }
+        oz->alloc_wp = slba;
+        oz->dma_busy = 0u;
+        if (g_p6_wr_hs1_cnt > 0u) g_p6_wr_hs1_cnt--;
+        zns_fail_slot_one(slot_id, is_q2, NVME_SC_INTERNAL_ERROR);
+        return;
+    }
+    uint32_t rec  = via_hs1 ? 0u : FW_SLOT_LOOKUP(0x10029160u, slot_id);
+    uint32_t node = via_hs1 ? 0u : (rec + 0x18u);
     uint32_t i = 0u;
     while (i < nlb) {
         uint64_t cur_lba = slba + (uint64_t)i;
@@ -3378,152 +3490,75 @@ static void p6_wr_dma_done_cb(uint32_t unused_r0, uint32_t slot_id) {
         uint32_t space   = 64u - off_wl;
         uint32_t take    = (rem < space) ? rem : space;
         uint32_t fbuf    = FOGGY_BUF(bidx, rel_wl);
-        if (!wbuf_any(&zt[z])) {
+        if ((oz->wbuf_mask[0] | oz->wbuf_mask[1]) == 0u) {
             zt[z].wbuf_wl = cur_wl;
         }
-        if (pre_en) {
-            if (pr->acc_slot < PRE_BID_SLOTS && pr->acc_wl != rel_wl) {
-                pre_slot_free_with_bids(pr->acc_slot);
-                pr->acc_slot = 0xFFu;
-                pr->acc_wl   = 0xFFFFFFFFu;
-                pr->acc_cnt  = 0u;
+        if (hs1_copied) {
+            if (hs1_kept && pr->acc_slot < PRE_BID_SLOTS && pr->acc_wl == rel_wl) {
+                pr->acc_cnt += (uint8_t)take;
             }
-            if (off_wl == 0u && pr->acc_slot >= PRE_BID_SLOTS &&
-                p0_used < 960u && tot_used < 2112u && (uint8_t)(pr->q_tail - pr->q_head) < 2u) {
-                uint8_t s = pre_slot_alloc();
-                if (s < PRE_BID_SLOTS) {
-                    volatile uint16_t *pb = (volatile uint16_t *)(PRE_BID_TBL_ADDR + ((uint32_t)s << 7));
-                    for (uint32_t j = 0u; j < 64u; j++) pb[j] = 0xFFFFu;
-                    pr->acc_slot = s;
-                    pr->acc_wl   = rel_wl;
-                    pr->acc_cnt  = 0u;
+            if (take == 32u && (off_wl & 31u) == 0u) {
+                uint32_t half = off_wl >> 5;
+                oz->wbuf_mask[half]   = 0xFFFFFFFFu;
+                zt[z].wbuf_mask[half] = 0xFFFFFFFFu;
+            } else {
+                for (uint32_t k = 0u; k < take; k++) {
+                    uint32_t pos = off_wl + k;
+                    oz->wbuf_mask[pos >> 5] |= (1u << (pos & 31u));
+                    wbuf_set(&zt[z], pos);
                 }
             }
+            if ((oz->wbuf_mask[0] & oz->wbuf_mask[1]) == 0xFFFFFFFFu) {
+                oz->wbuf_mask[0] = 0u; oz->wbuf_mask[1] = 0u;
+                wbuf_clear(&zt[z]);
+                oz->staged_wl = rel_wl + 1u;
+                oz->foggy_unsub_cnt++;
+                g_wl_staged_cnt++;
+                g_p6_oz_dirty_bm |= (uint16_t)(1u << bidx);
+                if (pr->acc_slot < PRE_BID_SLOTS) {
+                    uint32_t free_m = (~(uint32_t)pr->valid_bm) & 0xFFFFu;
+                    if (pr->acc_cnt == 64u && pr->acc_wl == rel_wl && free_m != 0u) {
+                        uint32_t qi = (uint32_t)__builtin_ctz(free_m);
+                        pr->q_wl[qi]   = rel_wl;
+                        pr->q_slot[qi] = pr->acc_slot;
+                        pr->valid_bm  |= (uint16_t)(1u << qi);
+                        pr->acc_slot = 0xFFu; pr->acc_wl = 0xFFFFFFFFu; pr->acc_cnt = 0u;
+                    } else {
+                        zc_slot_free_bids_n(pr->acc_slot, pr->acc_cnt);
+                        if (g_zc_retained_wls > 0u) g_zc_retained_wls--;
+                        pr->acc_slot = 0xFFu; pr->acc_wl = 0xFFFFFFFFu; pr->acc_cnt = 0u;
+                    }
+                }
+            }
+            i += take;
+            continue;
         }
-        volatile uint16_t *acc_pb = (pr->acc_slot < PRE_BID_SLOTS && pr->acc_wl == rel_wl)
-            ? (volatile uint16_t *)(PRE_BID_TBL_ADDR + ((uint32_t)pr->acc_slot << 7)) : (volatile uint16_t *)0;
+        /* Fallback path (non-HS1 or rare >64-LBA-boundary write): stock FW_HW_MEM_DMA or CPU copy */
         uint32_t enc_dst_base[2] = { 0u, 0u };
         uint32_t fast_dma = (mb->copy_mode == 2u) ? 1u : 0u;
-        uint32_t pipe_dma = (fast_dma && ((opt_dis & 1u) == 0u)) ? 1u : 0u;
         if (fast_dma) FW_DMA_ENCODE_ADDR((uint32_t)enc_dst_base, fbuf);
         uint32_t t_cp0 = gfrc_lo();
-        if (pipe_dma) {
-            uint32_t node_start = node;
-            for (uint32_t k = 0u; k < take; k++) {
-                node = *(volatile uint32_t *)(node + 4u);
-                g_hs0_wr_bids[k] = (uint16_t)(*(volatile uint32_t *)(node + 8u) >> 16);
+        for (uint32_t k = 0u; k < take; k++) {
+            node = *(volatile uint32_t *)(node + 4u);
+            uint16_t bid = (uint16_t)(*(volatile uint32_t *)(node + 8u) >> 16);
+            uint32_t src = 0x20000000u + (uint32_t)bid * 0x1300u;
+            uint32_t dst = fbuf + ((off_wl + k) << 12);
+            if (!fast_dma || FW_HW_MEM_DMA(enc_dst_base[0] + ((off_wl + k) << 12), enc_dst_base[1], 1u,
+                                           (uint32_t)bid * 0x1300u, 0u, 1u, 4096u, 0u, slot_id) != 0x0Bu) {
+                fast_copy_from_host_4k(dst, src, slot_id);
             }
-            uint32_t need_fb = 0u;
-            uint32_t apex_ok = 0u;
-            if ((opt_dis & 8u) == 0u) {
-                for (uint32_t sp = 0u; sp < 1024u && *(volatile uint32_t *)0x80019d00u != 0xFFu; sp++) {
-                    __asm__ volatile ("nop" ::: "memory");
-                }
-                ((fn_void_0)0x00002c38u)();
-                if (*(volatile uint32_t *)0x80019d00u == 0xFFu) {
-                    uint32_t sh = *(volatile uint32_t *)0x8001e888u & ~0x00100000u;
-                    *(volatile uint32_t *)0x8001e888u = sh;
-                    __asm__ volatile ("st.di %0, [%1]" :: "r"(sh), "r"(0xa001203cu) : "memory");
-                    __asm__ volatile ("dsync" ::: "memory");
-                    apex_ok = 1u;
-                }
-                ((fn_void_0)0x00002c40u)();
-            }
-            if (apex_ok) {
-                uint32_t *tx_desc = *(uint32_t * volatile *)0x8001afb8u;
-                volatile uint32_t *rx_st = (volatile uint32_t *)0x8001afd0u;
-                uint32_t d1_w1 = (enc_dst_base[1] & 0x1Fu) | 0x20u;
-                uint32_t d1_w4 = 4096u | ((enc_dst_base[1] & 0x20u) << 11);
-                uint32_t pushed = 0u, popped = 0u, rcnt = 0u, guard = 0u;
-                while ((pushed < take || popped < take) && guard < 4000000u) {
-                    if (pushed < take && (pushed - popped) < 12u) {
-                        uint32_t src0 = (uint32_t)g_hs0_wr_bids[pushed] * 0x1300u;
-                        tx_desc[0] = enc_dst_base[0] + ((off_wl + pushed) << 12);
-                        tx_desc[1] = d1_w1;
-                        tx_desc[2] = src0 << 12;
-                        tx_desc[3] = (src0 >> 20) | 0x00060000u | ((pushed & 0xFu) << 22);
-                        tx_desc[4] = d1_w4;
-                        if (((fn_u32_2)0x20dcb068u)(0x8001afb0u, 0u) != 0u) pushed++;
-                    }
-                    if (popped < pushed) {
-                        if (((fn_u32_2)0x00011cb8u)(0x8001b028u, (uint32_t)&rcnt) != 0u) {
-                            if ((rx_st[0] & 0x0FE00000u) != 0u || (((volatile uint8_t *)rx_st)[23] & 8u) != 0u) {
-                                need_fb = 1u;
-                            }
-                            popped++;
-                        }
-                    }
-                    guard++;
-                }
-                if (popped < take) need_fb = 1u;
-                ((fn_void_0)0x00002c38u)();
-                ((fn_u32_2)0x00015d80u)(20u, 0u);
-                ((fn_void_0)0x00002c40u)();
-            } else {
-                need_fb = 1u;
-            }
-            uint32_t n2 = node_start;
-            if (need_fb) ((volatile uint32_t *)BATCH_STATS_ADDR)[74]++;
-            for (uint32_t k = 0u; k < take; k++) {
-                n2 = *(volatile uint32_t *)(n2 + 4u);
-                uint16_t bid = (uint16_t)(*(volatile uint32_t *)(n2 + 8u) >> 16);
-                if (need_fb) {
-                    uint32_t src = 0x20000000u + (uint32_t)bid * 0x1300u;
-                    uint32_t dst = fbuf + ((off_wl + k) << 12);
-                    fast_copy_from_host_4k(dst, src, slot_id);
-                }
-                if (acc_pb && bid < 2970u) {
-                    acc_pb[off_wl + k] = bid;
-                    *(volatile uint32_t *)(n2 + 8u) |= 0xFFFF0000u; /* detach Pool-0 BID after DMA settled! */
-                    pr->acc_cnt++;
-                    p0_used++; tot_used++;
-                }
-                wbuf_set(&zt[z], off_wl + k);
-            }
-        } else {
-            for (uint32_t k = 0u; k < take; k++) {
-                node = *(volatile uint32_t *)(node + 4u);
-                uint16_t bid = (uint16_t)(*(volatile uint32_t *)(node + 8u) >> 16);
-                uint32_t src = 0x20000000u + (uint32_t)bid * 0x1300u;
-                uint32_t dst = fbuf + ((off_wl + k) << 12);
-                if (fast_dma) {
-                    if (FW_HW_MEM_DMA(enc_dst_base[0] + ((off_wl + k) << 12), enc_dst_base[1], 1u,
-                                      (uint32_t)bid * 0x1300u, 0u, 1u, 4096u, 0u, slot_id) != 0x0Bu) {
-                        fast_copy_from_host_4k(dst, src, slot_id);
-                    }
-                } else {
-                    fast_copy_from_host_4k(dst, src, slot_id);
-                }
-                if (acc_pb && bid < 2970u) {
-                    acc_pb[off_wl + k] = bid;
-                    *(volatile uint32_t *)(node + 8u) |= 0xFFFF0000u; /* detach Pool-0 BID for zero-copy Foggy! */
-                    pr->acc_cnt++;
-                    p0_used++; tot_used++;
-                }
-                wbuf_set(&zt[z], off_wl + k);
-            }
+            uint32_t pos = off_wl + k;
+            oz->wbuf_mask[pos >> 5] |= (1u << (pos & 31u));
+            wbuf_set(&zt[z], pos);
         }
         if (fast_dma) mb->prof_copy_ticks += (gfrc_lo() - t_cp0);
-        if (wbuf_full(&zt[z])) {
+        if ((oz->wbuf_mask[0] & oz->wbuf_mask[1]) == 0xFFFFFFFFu) {
+            oz->wbuf_mask[0] = 0u; oz->wbuf_mask[1] = 0u;
             wbuf_clear(&zt[z]);
             oz->staged_wl = rel_wl + 1u;
+            oz->foggy_unsub_cnt++;
+            g_wl_staged_cnt++;
             g_p6_oz_dirty_bm |= (uint16_t)(1u << bidx);
-            if (pr->acc_slot < PRE_BID_SLOTS) {
-                if (pr->acc_cnt == 64u && pr->acc_wl == rel_wl) {
-                    __asm__ volatile ("dsync" ::: "memory");
-                    pr->q_wl[pr->q_tail & 7u]   = rel_wl;
-                    pr->q_slot[pr->q_tail & 7u] = pr->acc_slot;
-                    pr->q_tail++;
-                    pr->acc_slot = 0xFFu;
-                    pr->acc_wl   = 0xFFFFFFFFu;
-                    pr->acc_cnt  = 0u;
-                } else {
-                    pre_slot_free_with_bids(pr->acc_slot);
-                    pr->acc_slot = 0xFFu;
-                    pr->acc_wl   = 0xFFFFFFFFu;
-                    pr->acc_cnt  = 0u;
-                }
-            }
         }
         i += take;
     }
@@ -3539,15 +3574,14 @@ static void p6_wr_dma_done_cb(uint32_t unused_r0, uint32_t slot_id) {
     oz->dma_busy     = 0u;
     g_p6_wr_slots_active++;
 
-    FW_HOST_DMA_FREE(slot_id);
-    if (g_p6_wr_dma_cnt > 0u) g_p6_wr_dma_cnt--;
-    volatile uint32_t *st = (volatile uint32_t *)BATCH_STATS_ADDR;
-    st[0]++;
-    st[1]++;
-    if (g_p6_wr_pending > st[2]) st[2] = g_p6_wr_pending;
-
+    if (via_hs1) {
+        if (g_p6_wr_hs1_cnt > 0u) g_p6_wr_hs1_cnt--;
+    } else {
+        FW_HOST_DMA_FREE(slot_id);
+        if (g_p6_wr_dma_cnt > 0u) g_p6_wr_dma_cnt--;
+    }
     p6_oz_try_complete_cqes(bidx);
-    if (!g_in_dma_svc) {
+    if (!g_in_dma_svc && !via_hs1) {
         zns_drain_q1_fifo();
         zns_pump_queue();
     }
@@ -3663,30 +3697,11 @@ static __attribute__((noinline)) void p6_admit_from_io_q(void) {
         }
 
         /* Fast-path concurrent WRITE (0x01) / ZONE APPEND (0x7D) across all 16 open zones! */
-        if (g_p6_rd_hs1_cnt > 0u) {
-            zns_drain_hs1_cq();
-            if (g_p6_rd_hs1_cnt > 0u) {
-                g_hs1_defer_for_wr = 1u;
-                if (n_blocked < 8u) blocked_z[n_blocked++] = z;
-                off++;
-                continue;
-            }
-            g_hs1_defer_for_wr = 0u;
+        if (!g_hs1_active) {
+            volatile struct hs1_rd_ring *hr = (volatile struct hs1_rd_ring *)HS1_RING_ADDR;
+            if (hr->magic == HS1_RING_MAGIC && hr->ctrl == 1u) g_hs1_active = 1u;
         }
-        if (g_p6_wr_dma_cnt >= P6_MAX_CONC_WR_DMA ||
-            (g_p6_rd_dma_cnt + g_p6_wr_dma_cnt) >= P6_MAX_CONC_TOT_DMA) {
-            if (n_blocked < 8u) blocked_z[n_blocked++] = z;
-            off++;
-            continue;
-        }
-        uint32_t p0_used = mmio_read32(0xa3040010u) & 0x7FFFu;
-        uint32_t p0_lim  = mmio_read32(0xa304000cu) & 0x7FFFu;
-        if (p0_lim < 256u) p0_lim = 512u;
-        if (p0_used + nlb + 64u > p0_lim) {
-            if (n_blocked < 8u) blocked_z[n_blocked++] = z;
-            off++;
-            continue;
-        }
+        uint32_t opt_dis = ((volatile uint32_t *)BATCH_STATS_ADDR)[75];
         uint32_t widx = P6_WR_DMA_SLOTS;
         for (uint32_t k = 0u; k < P6_WR_DMA_SLOTS; k++) {
             if (!g_p6_wr_dma[k].active) { widx = k; break; }
@@ -3705,16 +3720,72 @@ static __attribute__((noinline)) void p6_admit_from_io_q(void) {
         }
         uint64_t zslba   = (uint64_t)z << ZNS_ZONE_SHIFT;
         uint64_t end_lba = zslba + (uint64_t)ZNS_ZONE_LBAS;
-        uint8_t  bidx    = zt[z].buf_idx;
-        uint64_t cur_wp  = (bidx < ZNS_OPEN_BUFS && g_p6_oz[bidx].z == z) ? g_p6_oz[bidx].alloc_wp : zt[z].wp;
-        int is_append    = (op == 0x7Du) ? 1 : 0;
-
+        uint8_t bidx = 0xFFu;
+        for (uint32_t bi = 0u; bi < ZNS_OPEN_BUFS; bi++) {
+            if ((g_open_buf_bmp & (1u << bi)) != 0u && g_p6_oz[bi].z == z) { bidx = (uint8_t)bi; break; }
+        }
+        uint32_t oz_hot = (bidx < ZNS_OPEN_BUFS) ? 1u : 0u;
+        uint64_t cur_wp = oz_hot ? g_p6_oz[bidx].alloc_wp : zt[z].wp;
+        int is_append   = (op == 0x7Du) ? 1 : 0;
+        uint32_t off_wl_chk = (uint32_t)((is_append ? cur_wp : slba) & 63u);
+        uint32_t hs1_wr_en  = (*(volatile uint32_t *)(BATCH_STATS_ADDR + 0xECu) != 0xDEADu &&
+                               g_hs1_active && !is_q2 && mb->copy_mode == 2u && (opt_dis & (128u | 1u)) == 0u &&
+                               nlb <= 32u && (off_wl_chk + nlb) <= 64u &&
+                               (mmio_read32(0xa1410020u + (slot << 7)) & 0xFFFu) == 0u) ? 1u : 0u;
+        if (hs1_wr_en) {
+            if (g_p6_rd_dma_cnt > 0u || g_p6_wr_dma_cnt > 0u ||
+                (g_p6_rd_hs1_cnt + g_p6_wr_hs1_cnt) >= 24u || g_p6_wr_hs1_cnt >= 6u) {
+                zns_drain_hs1_cq();
+                if (n_blocked < 8u) blocked_z[n_blocked++] = z;
+                off++;
+                continue;
+            }
+        } else {
+            if (g_p6_rd_hs1_cnt > 0u || g_p6_wr_hs1_cnt > 0u) {
+                zns_drain_hs1_cq();
+                if (g_p6_rd_hs1_cnt > 0u || g_p6_wr_hs1_cnt > 0u) {
+                    g_hs1_defer_for_wr = 1u;
+                    if (n_blocked < 8u) blocked_z[n_blocked++] = z;
+                    off++;
+                    continue;
+                }
+                g_hs1_defer_for_wr = 0u;
+            }
+            if (g_p6_wr_dma_cnt >= P6_MAX_CONC_WR_DMA ||
+                (g_p6_rd_dma_cnt + g_p6_wr_dma_cnt) >= P6_MAX_CONC_TOT_DMA) {
+                if (n_blocked < 8u) blocked_z[n_blocked++] = z;
+                off++;
+                continue;
+            }
+        }
+        uint32_t u01_a   = mmio_read32(0xa3040010u);
+        uint32_t p0_used = u01_a & 0x7FFFu;
+        uint32_t p1_used = (u01_a >> 15) & 0x7FFFu;
+        uint32_t lim_a   = mmio_read32(0xa304000cu);
+        uint32_t p0_lim  = lim_a & 0x7FFFu;
+        uint32_t p1_lim  = (lim_a >> 15) & 0x7FFFu;
+        if (p0_lim < 256u) p0_lim = 512u;
+        if (p1_lim < 256u) p1_lim = 512u;
+        if ((hs1_wr_en ? (p1_used + nlb + 128u > p1_lim) : (p0_used + nlb + 64u > p0_lim)) ||
+            (p0_used + p1_used + nlb + 256u) > 2800u) {
+            if (n_blocked < 8u) blocked_z[n_blocked++] = z;
+            off++;
+            continue;
+        }
         /* Check per-zone dma_busy, ring & CQE backpressure BEFORE popping from g_io_q */
-        if (bidx < ZNS_OPEN_BUFS && g_p6_oz[bidx].z == z) {
+        if (oz_hot) {
             struct p6_oz_ctx *oz = &g_p6_oz[bidx];
             uint32_t after_wl = (uint32_t)(((cur_wp + (uint64_t)nlb - zslba) + 63u) >> 6);
-            if (oz->dma_busy || (uint8_t)(oz->cqe_tail - oz->cqe_head) >= OZ_CQE_Q_SIZE ||
-                after_wl > zt[z].fine_end + 496u || oz->err_st != 0u) {
+            uint32_t max_wl   = oz->fine_end + 496u;
+            uint32_t zc_lim_hit = 0u;
+            if ((opt_dis & 2u) == 0u && oz->foggy_end >= 576u) {
+                if (oz->foggy_end + 96u < max_wl) max_wl = oz->foggy_end + 96u;
+                uint32_t cur_off   = (uint32_t)(cur_wp & 63u);
+                uint32_t unsub_cap = (g_open_zones >= 3u) ? 6u : 10u;
+                if (cur_off == 0u && oz->foggy_unsub_cnt >= unsub_cap) zc_lim_hit = 1u;
+            }
+            if (oz->dma_busy || zc_lim_hit || (uint8_t)(oz->cqe_tail - oz->cqe_head) >= OZ_CQE_Q_SIZE ||
+                after_wl > max_wl || oz->err_st != 0u) {
                 if (n_blocked < 8u) blocked_z[n_blocked++] = z;
                 off++;
                 continue;
@@ -3723,20 +3794,31 @@ static __attribute__((noinline)) void p6_admit_from_io_q(void) {
 
         /* Pop and validate ZNS write/append semantics */
         io_q_remove_at(off);
-        p6_log_io_cmd(slot, is_q2, sqe);
-        mb->write_cnt++;
-        if (zt[z].state == ZS_OFFLINE) {
+        if (g_io_cnt_sram < 16u) {
+            p6_log_io_cmd(slot, is_q2, sqe);
+            mb->write_cnt++;
+        } else {
+            g_io_cnt_sram++;
+            g_wr_cnt_sram++;
+            if ((g_wr_cnt_sram & 63u) == 0u) { mb->io_count = g_io_cnt_sram; mb->write_cnt = g_wr_cnt_sram; mb->nand_wr_cnt = g_nand_wr_cnt_sram; }
+            sqe[0x20 / 4] = 0u;
+            ((volatile uint32_t *)CQE_DW1_ADDR)[slot] = 0u;
+            *(uint16_t *)((uint8_t *)sqe + 0x24) = 0u;
+            *(uint8_t *)(ERR_LOG_BASE + slot * 0x14u + 0x10u) = 0u;
+        }
+        uint8_t prev_state = oz_hot ? ZS_IMP_OPEN : zt[z].state;
+        if (prev_state == ZS_OFFLINE) {
             zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_IS_OFFLINE);
             continue;
         }
         uint64_t actual_slba = slba;
         if (is_append) {
             if (slba != zslba) { zns_fail_slot_one(slot, is_q2, NVME_SC_INVALID_FIELD); continue; }
-            if (zt[z].state == ZS_FULL || cur_wp >= end_lba) { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_IS_FULL); continue; }
+            if (prev_state == ZS_FULL || cur_wp >= end_lba) { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_IS_FULL); continue; }
             actual_slba = cur_wp;
             if ((uint64_t)nlb > (end_lba - actual_slba)) { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_BOUNDARY_ERR); continue; }
         } else {
-            if (zt[z].state == ZS_FULL || cur_wp >= end_lba) { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_IS_FULL); continue; }
+            if (prev_state == ZS_FULL || cur_wp >= end_lba) { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_IS_FULL); continue; }
             if (slba != cur_wp) { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_INVALID_WRITE); continue; }
             if ((uint64_t)nlb > (end_lba - actual_slba)) { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_BOUNDARY_ERR); continue; }
         }
@@ -3746,48 +3828,132 @@ static __attribute__((noinline)) void p6_admit_from_io_q(void) {
             zns_fail_slot_one(slot, is_q2, NVME_SC_INVALID_FIELD);
             continue;
         }
-        uint8_t prev_state = zt[z].state;
-        if (prev_state == ZS_EMPTY) {
-            if (g_active_zones >= ZNS_OPEN_BUFS) { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_TOO_MANY_ACT); continue; }
-            if (g_open_zones >= ZNS_OPEN_BUFS)   { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_TOO_MANY_OPEN); continue; }
-        } else if (prev_state == ZS_CLOSED && g_open_zones >= ZNS_OPEN_BUFS) {
-            zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_TOO_MANY_OPEN);
-            continue;
+        if (!oz_hot) {
+            if (prev_state == ZS_EMPTY) {
+                if (g_active_zones >= ZNS_OPEN_BUFS) { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_TOO_MANY_ACT); continue; }
+                if (g_open_zones >= ZNS_OPEN_BUFS)   { zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_TOO_MANY_OPEN); continue; }
+            } else if (prev_state == ZS_CLOSED && g_open_zones >= ZNS_OPEN_BUFS) {
+                zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_TOO_MANY_OPEN);
+                continue;
+            }
         }
-        uint32_t apgs = (nlb < 2u) ? 2u : nlb;
-        sqe[0x28 / 4] = nbytes;
-        if (!FW_HOST_DMA_ALLOC(slot, apgs << 12, nbytes)) {
-            zns_fail_slot_one(slot, is_q2, NVME_SC_INTERNAL_ERROR);
-            continue;
+        if (hs1_wr_en) {
+            if (!oz_hot) {
+                bidx = alloc_zone_buf(z);
+                if (bidx >= ZNS_OPEN_BUFS) {
+                    zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_TOO_MANY_ACT);
+                    continue;
+                }
+                if (prev_state == ZS_EMPTY) { g_active_zones++; g_open_zones++; zt[z].state = ZS_IMP_OPEN; }
+                else if (prev_state == ZS_CLOSED) { g_open_zones++; zt[z].state = ZS_IMP_OPEN; }
+            }
+            /* HS1 FIFO-3 Auto-PRP computes host PRP offset from (dw1|dw2) - SQE.SLBA: MUST pass original SQE slba! */
+            uint32_t slba_lo = (uint32_t)(slba & 0xFFFFFFFFu);
+            uint32_t slba_hi = (uint32_t)(slba >> 32);
+            g_p6_oz[bidx].alloc_wp      = actual_slba + (uint64_t)nlb;
+            g_p6_oz[bidx].dma_busy      = 1u;
+            g_p6_wr_dma[widx].active    = 1u;
+            g_p6_wr_dma[widx].oz        = bidx;
+            g_p6_wr_dma[widx].is_q2     = (uint8_t)is_q2;
+            g_p6_wr_dma[widx].is_append = (uint8_t)(is_append | 0x80u);
+            g_p6_wr_dma[widx].slot_id   = (uint16_t)slot;
+            g_p6_wr_dma[widx].nlb       = (uint16_t)nlb;
+            g_p6_wr_dma[widx].slba      = actual_slba;
+            g_p6_wr_dma[widx].t0        = gfrc_lo();
+            g_p6_slot_wr_dma[slot]      = (uint8_t)widx;
+            g_p6_wr_hs1_cnt++;
+            /* HS1 owns 100% of BD + Pool-1 alloc/init/free + DMAC CH1 + PRE_BID_TBL writes! */
+            uint32_t ja      = HS1_CP_JOBS_ADDR + widx * 96u;
+            uint32_t off_wl0 = (uint32_t)(actual_slba & 63u);
+            uint32_t rel_wl0 = (uint32_t)((actual_slba & (uint64_t)ZNS_ZONE_MASK) >> 6);
+            uint32_t fbuf0   = FOGGY_BUF(bidx, rel_wl0);
+            uint32_t enc0[2] = { 0u, 0u };
+            FW_DMA_ENCODE_ADDR((uint32_t)enc0, fbuf0);
+            uint32_t keep_flag = 0u;
+            uint32_t pslot_arg = 0xFFu;
+            if ((opt_dis & 2u) == 0u && nlb == 32u && (off_wl0 & 31u) == 0u &&
+                rel_wl0 < g_p6_oz[bidx].foggy_end + 96u &&
+                g_zc_retained_wls < 28u &&
+                p1_used < 2200u && (p0_used + p1_used) < 2700u) {
+                uint32_t npg0 = rel_wl_to_npg(rel_wl0);
+                if ((npg0 >= 24u && npg0 < 1392u) || (npg0 >= 1432u && npg0 < 2792u)) {
+                    struct p6_zc_oz *prk = &g_zc[bidx];
+                    if (off_wl0 == 0u) {
+                        if (prk->acc_slot < PRE_BID_SLOTS) {
+                            zc_slot_free_bids_n(prk->acc_slot, prk->acc_cnt);
+                            if (g_zc_retained_wls > 0u) g_zc_retained_wls--;
+                            prk->acc_slot = 0xFFu; prk->acc_wl = 0xFFFFFFFFu; prk->acc_cnt = 0u;
+                        }
+                        if (prk->valid_bm != 0xFFFFu) {
+                            uint8_t s = zc_slot_alloc();
+                            if (s < PRE_BID_SLOTS) {
+                                prk->acc_slot = s; prk->acc_wl = rel_wl0; prk->acc_cnt = 0u;
+                                g_zc_retained_wls++;
+                                volatile uint32_t *zcp = (volatile uint32_t *)(BATCH_STATS_ADDR + 0x120u);
+                                if (g_zc_retained_wls > zcp[2]) zcp[2] = g_zc_retained_wls;
+                                pslot_arg = s;
+                                keep_flag = 0x80000000u;
+                                g_p6_wr_dma[widx].is_append |= 0x20u;
+                            }
+                        }
+                    } else if (prk->acc_slot < PRE_BID_SLOTS && prk->acc_wl == rel_wl0) {
+                        pslot_arg = prk->acc_slot;
+                        keep_flag = 0x80000000u;
+                        g_p6_wr_dma[widx].is_append |= 0x20u;
+                    }
+                }
+            }
+            mmio_w(ja, 0,  enc0[0] + (off_wl0 << 12));
+            mmio_w(ja, 4,  (enc0[1] & 0x1Fu) | 0x20u);
+            mmio_w(ja, 8,  4096u | ((enc0[1] & 0x20u) << 11));
+            mmio_w(ja, 12, nlb | keep_flag | (pslot_arg << 8) | (off_wl0 << 16));
+            uint32_t sp  = g_hs1_sq_prod;
+            uint32_t fr  = HS1_FAST_RING_ADDR;
+            uint32_t sqa = fr + 16u + ((sp & HS1_RING_MASK) << 4);
+            mmio_w(sqa, 0,  slba_lo);
+            mmio_w(sqa, 4,  0x00010000u | (slba_hi & 0xFFFFu));
+            mmio_w(sqa, 8,  (slot << 23) | ((nlb & 0x7Fu) << 16) | 0xFFFFu);
+            mmio_w(sqa, 12, (slot & 0x7FFFu) | 0x8000u | ((widx & 0xFFu) << 16) | ((is_q2 & 1u) << 24) | ((nlb & 0x7Fu) << 25));
+            sp++;
+            g_hs1_sq_prod = sp;
+            __asm__ volatile ("dmb 3" ::: "memory");
+            mmio_w(fr, 0, sp);
+        } else {
+            uint32_t apgs = (nlb < 2u) ? 2u : nlb;
+            sqe[0x28 / 4] = nbytes;
+            if (!FW_HOST_DMA_ALLOC(slot, apgs << 12, nbytes)) {
+                zns_fail_slot_one(slot, is_q2, NVME_SC_INTERNAL_ERROR);
+                continue;
+            }
+            bidx = alloc_zone_buf(z);
+            if (bidx >= ZNS_OPEN_BUFS) {
+                FW_HOST_DMA_FREE(slot);
+                zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_TOO_MANY_ACT);
+                continue;
+            }
+            if (prev_state == ZS_EMPTY) {
+                g_active_zones++;
+                g_open_zones++;
+                zt[z].state = ZS_IMP_OPEN;
+            } else if (prev_state == ZS_CLOSED) {
+                g_open_zones++;
+                zt[z].state = ZS_IMP_OPEN;
+            }
+            g_p6_oz[bidx].alloc_wp      = actual_slba + (uint64_t)nlb;
+            g_p6_oz[bidx].dma_busy      = 1u;
+            g_p6_wr_dma[widx].active    = 1u;
+            g_p6_wr_dma[widx].oz        = bidx;
+            g_p6_wr_dma[widx].is_q2     = (uint8_t)is_q2;
+            g_p6_wr_dma[widx].is_append = (uint8_t)is_append;
+            g_p6_wr_dma[widx].slot_id   = (uint16_t)slot;
+            g_p6_wr_dma[widx].nlb       = (uint16_t)nlb;
+            g_p6_wr_dma[widx].slba      = actual_slba;
+            g_p6_wr_dma[widx].t0        = gfrc_lo();
+            g_p6_slot_wr_dma[slot]      = (uint8_t)widx;
+            g_p6_wr_dma_cnt++;
+            FW_REG_DMA_CB((uint32_t)p6_wr_dma_done_cb, slot);
+            FW_HOST_DMA_XFER(slot, 0u);
         }
-        bidx = alloc_zone_buf(z);
-        if (bidx >= ZNS_OPEN_BUFS) {
-            FW_HOST_DMA_FREE(slot);
-            zns_fail_slot_one(slot, is_q2, NVME_SC_ZONE_TOO_MANY_ACT);
-            continue;
-        }
-        if (prev_state == ZS_EMPTY) {
-            g_active_zones++;
-            g_open_zones++;
-            zt[z].state = ZS_IMP_OPEN;
-        } else if (prev_state == ZS_CLOSED) {
-            g_open_zones++;
-            zt[z].state = ZS_IMP_OPEN;
-        }
-        g_p6_oz[bidx].alloc_wp    = actual_slba + (uint64_t)nlb;
-        g_p6_oz[bidx].dma_busy    = 1u;
-        g_p6_wr_dma[widx].active    = 1u;
-        g_p6_wr_dma[widx].oz        = bidx;
-        g_p6_wr_dma[widx].is_q2     = (uint8_t)is_q2;
-        g_p6_wr_dma[widx].is_append = (uint8_t)is_append;
-        g_p6_wr_dma[widx].slot_id   = (uint16_t)slot;
-        g_p6_wr_dma[widx].nlb       = (uint16_t)nlb;
-        g_p6_wr_dma[widx].slba      = actual_slba;
-        g_p6_wr_dma[widx].t0        = gfrc_lo();
-        g_p6_slot_wr_dma[slot]      = (uint8_t)widx;
-        g_p6_wr_dma_cnt++;
-        FW_REG_DMA_CB((uint32_t)p6_wr_dma_done_cb, slot);
-        FW_HOST_DMA_XFER(slot, 0u);
     }
     if (g_p6_rd_active == 0u && g_io_cnt_sram >= 16u) {
         mb->io_count    = g_io_cnt_sram;
@@ -3815,49 +3981,94 @@ static int p6_needs_open_intent(void) {
     return 0;
 }
 
+static void p6_on_trim_done(uint16_t st, uint8_t gen);
+static void p6_on_hs2_done(uint16_t st, uint8_t gen, uint32_t tag);
+static int p6_try_arm_open_intent(void) {
+    if (!p6_needs_open_intent()) return 0;
+    if (!g_p6_er_busy && g_p6_wr_pending == 0u && g_p6_rd_pending == 0u &&
+        g_p6_rd_dma_cnt == 0u && g_p6_rd_hs1_cnt == 0u && g_p6_wr_hs1_cnt == 0u && g_p6_wr_dma_cnt == 0u) {
+        wal_arm_open_intent();
+    }
+    return 1;
+}
+static inline uint32_t hw_fifo_status(void);
 static void p6_pump_step(void) {
     if (g_nand.op != NAND_OP_IDLE) return;
-    for (uint32_t pass = 0u; pass < 2u; pass++) {
-        p6_pump_host_dma();
-        if (p6_needs_open_intent()) {
-            if (!g_p6_er_busy && g_p6_wr_pending == 0u && g_p6_rd_pending == 0u &&
-                g_p6_rd_dma_cnt == 0u && g_p6_rd_hs1_cnt == 0u && g_p6_wr_dma_cnt == 0u) {
-                wal_arm_open_intent();
-            }
-            return;
-        }
+    if (g_therm_adc_st != 0u || (++g_therm_call_div & 63u) == 0u) zns_thermal_poll(0);
+    volatile uint32_t *pf = (volatile uint32_t *)0x42210B40u;
+    pf[6]++;
+    uint32_t t0 = gfrc_lo();
+    if (zns_drain_hs1_cq() > 0u) pf[7]++;
+    pf[2] += (gfrc_lo() - t0);
+    p6_pump_host_dma();
+    int need_oi = p6_try_arm_open_intent();
+    if (g_nand.op != NAND_OP_IDLE) return;
+    if (!need_oi) {
+        t0 = gfrc_lo();
         p6_admit_from_io_q();
+        pf[1] += (gfrc_lo() - t0);
         p6_pump_hs3_reads();
-        if (p6_needs_open_intent()) {
-            if (!g_p6_er_busy && g_p6_wr_pending == 0u && g_p6_rd_pending == 0u &&
-                g_p6_rd_dma_cnt == 0u && g_p6_rd_hs1_cnt == 0u && g_p6_wr_dma_cnt == 0u) {
-                wal_arm_open_intent();
-            }
-            p6_pump_host_dma();
-            return;
+        need_oi = p6_try_arm_open_intent();
+        if (g_nand.op != NAND_OP_IDLE) { p6_pump_host_dma(); return; }
+        if (!need_oi && (g_p6_oz_dirty_bm || g_p6_wr_pending || g_p6_er_busy)) {
+            t0 = gfrc_lo();
+            p6_pump_hs2_writes();
+            pf[3] += (gfrc_lo() - t0);
         }
-        if (g_p6_oz_dirty_bm || g_p6_wr_pending || g_p6_er_busy) p6_pump_hs2_writes();
-        p6_pump_host_dma();
-        /* If HS1 is the sole remaining async work, drain until HS1 empties OR new async work starts! */
-        if (g_p6_rd_hs1_cnt > 0u && g_p6_rd_pending == 0u &&
-            g_p6_rd_dma_cnt == 0u && g_p6_wr_dma_cnt == 0u &&
-            g_p6_wr_pending == 0u && !g_p6_rd_retry_active) {
-            uint32_t tw0 = gfrc_lo();
-            while (g_p6_rd_hs1_cnt > 0u && g_p6_rd_pending == 0u &&
-                   g_p6_rd_dma_cnt == 0u && g_p6_wr_dma_cnt == 0u &&
-                   g_p6_wr_pending == 0u && !g_p6_rd_retry_active &&
-                   (uint32_t)(gfrc_lo() - tw0) < 4000000u) {
-                if (zns_drain_hs1_cq() > 0u) {
-                    zns_drain_q1_fifo();
+    }
+    p6_pump_host_dma();
+    /* Tight L1I-hot write/read drain loop (exits immediately on HS2/HS3 CQE so 0xFFu/0xBFu never stalls!) */
+    if ((g_p6_rd_hs1_cnt + g_p6_wr_hs1_cnt) > 0u && g_p6_rd_dma_cnt == 0u && g_p6_wr_dma_cnt == 0u && !g_p6_rd_retry_active) {
+        volatile struct hs2_ring_hdr *h2 = (volatile struct hs2_ring_hdr *)HS2_RING_BASE;
+        uint32_t tw0 = gfrc_lo();
+        uint32_t lim = (g_p6_wr_hs1_cnt > 0u) ? 800000u : 4000000u;
+        uint32_t ts = tw0;
+        while (((g_p6_rd_hs1_cnt + g_p6_wr_hs1_cnt) > 0u || (hw_fifo_status() & (1u << 1)) != 0u) &&
+               g_p6_rd_dma_cnt == 0u && g_p6_wr_dma_cnt == 0u && !g_p6_rd_retry_active &&
+               g_nand.op == NAND_OP_IDLE &&
+               (g_p6_wr_hs1_cnt > 0u || (hw_fifo_status() & (1u << 1)) != 0u || (g_p6_rd_pending == 0u && g_p6_wr_pending == 0u)) &&
+               h2->head == h2->tail &&
+               mmio_r(HS3_RING_BASE, 0u) == mmio_r(HS3_RING_BASE, 4u) &&
+               (uint32_t)(gfrc_lo() - tw0) < lim) {
+            uint32_t tc0 = gfrc_lo();
+            uint32_t wl0 = g_wl_staged_cnt;
+            uint32_t cq_did = zns_drain_hs1_cq();
+            uint32_t q1_rdy = ((hw_fifo_status() & (1u << 1)) != 0u) ? 1u : 0u;
+            if (cq_did > 0u || q1_rdy) {
+                uint32_t tc1 = gfrc_lo();
+                pf[5] += (tc0 - ts);
+                if (cq_did > 0u) { pf[2] += (tc1 - tc0); pf[7]++; }
+                if (q1_rdy) zns_drain_q1_fifo();
+                uint32_t tc2 = gfrc_lo(); pf[0] += (tc2 - tc1);
+                if (!p6_try_arm_open_intent()) {
                     p6_admit_from_io_q();
+                    uint32_t tc3 = gfrc_lo(); pf[1] += (tc3 - tc2);
                     p6_pump_hs3_reads();
-                    if (g_p6_oz_dirty_bm || g_p6_wr_pending || g_p6_er_busy) p6_pump_hs2_writes();
-                    p6_pump_host_dma();
-                    tw0 = gfrc_lo();
+                    if (!p6_try_arm_open_intent() &&
+                        (g_wl_staged_cnt != wl0 || g_p6_er_busy) &&
+                        (g_p6_oz_dirty_bm || g_p6_wr_pending || g_p6_er_busy)) {
+                        p6_pump_hs2_writes();
+                        pf[3] += (gfrc_lo() - tc3);
+                    }
                 }
+                p6_pump_host_dma();
+                ts = gfrc_lo();
+                if (g_p6_wr_hs1_cnt == 0u) tw0 = ts;
             }
         }
-        break;
+        pf[5] += (gfrc_lo() - ts);
+        if (g_nand.op == NAND_OP_IDLE && g_p6_wr_hs1_cnt > 0u &&
+            h2->head == h2->tail &&
+            mmio_r(HS3_RING_BASE, 0u) == mmio_r(HS3_RING_BASE, 4u) &&
+            !g_hs0_self_wake_armed) {
+            uint8_t *sm = (uint8_t *)FW_IPC_ALLOC(1);
+            if (sm) {
+                g_hs0_self_wake_armed = 1u;
+                *(uint32_t *)(sm + 0) = 0u;
+                sm[4] = 0x5Au; sm[5] = 0xA5u; sm[6] = 0u; sm[7] = 0xFFu;
+                FW_IPC_SEND(294u, (uint32_t)sm, 8u);
+            }
+        }
     }
 }
 
@@ -4002,8 +4213,7 @@ static void p6_on_trim_done(uint16_t st, uint8_t gen) {
     zns_pump_queue();
 }
 
-static void p6_on_hs2_done(uint16_t st, uint8_t gen, uint32_t tag) {
-    volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
+static __attribute__((noinline)) void p6_on_hs2_done(uint16_t st, uint8_t gen, uint32_t tag) {
     struct zone_state *zt = (struct zone_state *)ZONE_TABLE_ADDR;
     if (tag >= P6_WR_WL_PIPE_MAX || !g_p6_wr_pipe[tag].active || g_p6_wr_pipe[tag].gen != gen) return;
 
@@ -4013,55 +4223,56 @@ static void p6_on_hs2_done(uint16_t st, uint8_t gen, uint32_t tag) {
     uint32_t rel_wl       = wp->rel_wl;
     uint32_t is_fine      = wp->is_fine;
     uint32_t die          = wp->die;
-    uint16_t pslot        = wp->pre_slot;
-    wp->active   = 0u;
-    wp->pre_slot = 0xFFFFu;
-    if (pslot < PRE_BID_SLOTS) pre_slot_free_only(pslot);
+    uint16_t pslot = wp->pre_slot;
+    wp->active     = 0u;
+    wp->pre_slot   = 0xFFFFu;
+    p6_wr_tag_free(tag);
+    if (pslot < PRE_BID_SLOTS) zc_slot_free_only(pslot);
     p6_die_clr_busy(die);
     if (g_p6_wr_pending > 0u) g_p6_wr_pending--;
-    mb->prof_ops += 16u;
 
     struct p6_oz_ctx *oz = &g_p6_oz[bidx];
     if (oz->in_flight > 0u) oz->in_flight--;
     g_p6_oz_dirty_bm |= (uint16_t)(1u << bidx);
     if (st != 0u) {
         if (oz->err_st == 0u) oz->err_st = st;
-        p6_oz_pre_reset(bidx);
+        p6_zc_reset(bidx);
     }
 
     if (st == 0u && z < ZNS_NUM_ZONES && oz->z == z) {
         uint32_t bit = rel_wl & 511u;
+        uint32_t fe  = oz->fine_end;
+        uint32_t fge = oz->foggy_end;
         if (is_fine) {
             oz->fine_done_bm[bit >> 5] |= (1u << (bit & 31u));
-            while (zt[z].fine_end < zt[z].foggy_end) {
-                uint32_t fb = zt[z].fine_end & 511u;
-                if (!is_qlc_2pass_npg(rel_wl_to_npg(zt[z].fine_end))) {
-                    zt[z].fine_end++;
-                    continue;
-                }
+            while (fe < fge) {
+                uint32_t fb = fe & 511u;
+                if (!is_qlc_2pass_npg(rel_wl_to_npg(fe))) { fe++; continue; }
                 if ((oz->fine_done_bm[fb >> 5] & (1u << (fb & 31u))) == 0u) break;
                 oz->fine_done_bm[fb >> 5] &= ~(1u << (fb & 31u));
-                zt[z].fine_end++;
+                fe++;
             }
+            if (fe != oz->fine_end) { oz->fine_end = fe; zt[z].fine_end = fe; }
         } else {
             oz->foggy_done_bm[bit >> 5] |= (1u << (bit & 31u));
-            while (zt[z].foggy_end < oz->staged_wl) {
-                uint32_t fb = zt[z].foggy_end & 511u;
+            while (fge < oz->staged_wl) {
+                uint32_t fb = fge & 511u;
                 if ((oz->foggy_done_bm[fb >> 5] & (1u << (fb & 31u))) == 0u) break;
                 oz->foggy_done_bm[fb >> 5] &= ~(1u << (fb & 31u));
-                zt[z].foggy_end++;
+                fge++;
             }
-            while (zt[z].fine_end < zt[z].foggy_end &&
-                   !is_qlc_2pass_npg(rel_wl_to_npg(zt[z].fine_end))) {
-                zt[z].fine_end++;
-            }
+            while (fe < fge && !is_qlc_2pass_npg(rel_wl_to_npg(fe))) fe++;
+            if (fge != oz->foggy_end) { oz->foggy_end = fge; zt[z].foggy_end = fge; }
+            if (fe  != oz->fine_end)  { oz->fine_end  = fe;  zt[z].fine_end  = fe;  }
         }
-        if (oz->fine_sub < zt[z].fine_end) oz->fine_sub = zt[z].fine_end;
-        wal_dirty_set(z);
+        while (oz->fine_sub < fe) {
+            uint32_t fb = oz->fine_sub & 511u;
+            oz->fine_sub_bm[fb >> 5] &= ~(1u << (fb & 31u));
+            oz->fine_sub++;
+        }
+        if (!oz->wal_dirty) { oz->wal_dirty = 1u; wal_dirty_set(z); }
     }
-
     p6_oz_try_complete_cqes(bidx);
-    zns_pump_queue();
 }
 
 static void p6_on_erase_done(uint16_t st) {
@@ -4110,6 +4321,7 @@ static void wal_finish_commit(int ok) {
             wcfg->commits_ok++;
             if (g_wal.is_ckpt) wcfg->rollovers_ok++;
             memzero((void *)WAL_DIRTY_BMP_ADDR, 1024u);
+            for (uint32_t di = 0u; di < ZNS_OPEN_BUFS; di++) g_p6_oz[di].wal_dirty = 0u;
             for (uint32_t i = 0u; i < ZNS_OPEN_BUFS; i++) {
                 if ((g_open_buf_bmp & (1u << i)) == 0u) continue;
                 uint32_t z = g_p6_oz[i].z;
@@ -4656,26 +4868,6 @@ struct aux_rt {
     uint32_t r_ret_dst;
     uint16_t r_ret_err;
     uint16_t r_ret_pad;
-    /* AUX_OP_SLC4_BENCH (op=9) state */
-    uint8_t  s4_mode;        /* 0=single-die verify, 1=multi-ch bench, 2=4-plane readback */
-    uint8_t  s4_flags;       /* bit0=erase, bit1=zero-copy P1 (dram=0), bit2=zero-copy P0 pre_slot */
-    uint8_t  s4_nch;
-    uint8_t  s4_dpc;
-    uint16_t s4_ndies;
-    uint16_t s4_npages;
-    uint8_t  s4_max_inf;
-    uint8_t  s4_inf;
-    uint16_t s4_sblk;
-    uint32_t s4_done;
-    uint32_t s4_cur_d;
-    uint32_t s4_t0;
-    uint32_t s4_t_er;
-    uint32_t s4_err_cnt;
-    uint16_t s4_ch, s4_ce, s4_lun, s4_npg;
-    uint16_t s4_tag_die[112];
-    uint8_t  s4_tag_act[112];
-    uint8_t  s4_tag_gen[112];
-    uint8_t  s4_tag_pre[112];
 };
 static struct aux_rt g_aux;
 
@@ -5043,237 +5235,6 @@ static void aux_reloc_pump(void) {
     }
 }
 
-static void aux_slc4_die_tuple(uint32_t idx, uint16_t *ch, uint16_t *ce, uint16_t *lun) {
-    uint32_t c = idx % g_aux.s4_nch;
-    uint32_t d = idx / g_aux.s4_nch;
-    *ch  = (uint16_t)c;
-    *ce  = (uint16_t)(d & 7u);
-    *lun = (uint16_t)((d >> 3) & 3u);
-}
-
-static void aux_slc4_pump(void) {
-    volatile struct zns_aux_cmd *cmd = (volatile struct zns_aux_cmd *)AUX_CMD_ADDR;
-    if (g_aux.s4_mode == 0u) {
-        /* Single-die 4-plane SLC correctness test: sub=0 erase -> sub=1 write -> sub=2 read 4 planes */
-        if (g_aux.err_st != 0u) { aux_finish(g_aux.err_st); return; }
-        if (g_aux.sub == 0u) {
-            if (g_aux.s4_inf > 0u) return;
-            g_ipc_gen++;
-            g_aux.s4_t0 = gfrc_lo();
-            g_aux.s4_tag_act[0] = 1u;
-            g_aux.s4_tag_gen[0] = g_ipc_gen;
-            g_aux.s4_inf = 1u;
-            if (send_nand_erase_mp4_ipc(g_aux.s4_ch, g_aux.s4_ce, g_aux.s4_lun, g_aux.s4_sblk, 0u, 0u, g_ipc_gen) != 0) {
-                aux_finish(0xFFFEu);
-            }
-            return;
-        }
-        if (g_aux.sub == 1u) {
-            if (g_aux.s4_inf > 0u) return;
-            uint16_t sblks[4] = { g_aux.s4_sblk, g_aux.s4_sblk, g_aux.s4_sblk, g_aux.s4_sblk };
-            uint16_t pslot = 0xFFFFu;
-            if (g_aux.s4_flags & 4u) {
-                /* Verify real Pool-0 zero-copy BID handoff via SRAM HS2_PRE_BID_SRAM! */
-                uint16_t tmp_b[16];
-                uint32_t ok = 1u;
-                for (uint32_t i = 0u; i < 16u; i++) {
-                    uint32_t b = 0xFFFFu;
-                    for (uint32_t sp = 0u; sp < 256u; sp++) {
-                        uint32_t raw = mmio_read32(0xa3040004u);
-                        if (raw & 0x40000000u) { b = raw & 0x7FFFu; break; }
-                    }
-                    if (b == 0xFFFFu) {
-                        for (uint32_t j = 0u; j < i; j++) mmio_write32(0xa3040000u, tmp_b[j]);
-                        ok = 0u; break;
-                    }
-                    tmp_b[i] = (uint16_t)b;
-                    uint32_t *dst = (uint32_t *)(0x20000000u + b * 0x1300u);
-                    const uint32_t *src = (const uint32_t *)(AUX_SLC_BUF + (i << 12));
-                    for (uint32_t w = 0u; w < 1024u; w++) dst[w] = src[w];
-                }
-                if (!ok) { aux_finish(0xFFFBu); return; }
-                for (uint32_t i = 0u; i < 8u; i++) {
-                    mmio_write32(HS2_PRE_BID_SRAM + (i << 2), (uint32_t)tmp_b[i * 2u] | ((uint32_t)tmp_b[i * 2u + 1u] << 16));
-                }
-                pslot = 0u;
-            }
-            g_ipc_gen++;
-            g_aux.s4_t0 = gfrc_lo();
-            g_aux.s4_tag_act[0] = 1u;
-            g_aux.s4_tag_gen[0] = g_ipc_gen;
-            g_aux.s4_inf = 1u;
-            if (hs2_batch_push(0xADu, 0u, g_ipc_gen, (pslot < 120u) ? (uint8_t)pslot : 0xFFu,
-                               g_aux.s4_ch, g_aux.s4_ce, g_aux.s4_lun, g_aux.s4_npg, sblks, AUX_SLC_BUF) != 0) {
-                aux_finish(0xFFFEu);
-                return;
-            }
-            hs2_batch_ring_doorbell();
-            return;
-        }
-        if (g_aux.sub == 2u) {
-            if (g_aux.pending > 0u) return;
-            for (uint32_t pl = 0u; pl < 4u; pl++) {
-                g_ipc_gen++;
-                g_aux.wave_act[pl] = 1u;
-                g_aux.wave_gen[pl] = g_ipc_gen;
-                g_aux.wave_dst[pl] = AUX_SLC_BUF + 0x10000u + (pl << 14);
-                g_aux.pending++;
-                if (send_nand_read_slc_ipc(g_aux.s4_ch, g_aux.s4_ce, g_aux.s4_lun,
-                                           (uint16_t)((g_aux.s4_sblk << 2) + pl), g_aux.s4_npg,
-                                           (uint8_t)pl, g_ipc_gen) != 0) {
-                    aux_finish(0xFFFEu);
-                    return;
-                }
-            }
-            return;
-        }
-        aux_finish(0u);
-        return;
-    }
-    if (g_aux.s4_mode == 2u) {
-        if (g_aux.err_st != 0u) { aux_finish(g_aux.err_st); return; }
-        if (g_aux.sub == 0u) {
-            g_aux.sub = 1u;
-            for (uint32_t pl = 0u; pl < 4u; pl++) {
-                g_ipc_gen++;
-                g_aux.wave_act[pl] = 1u;
-                g_aux.wave_gen[pl] = g_ipc_gen;
-                g_aux.wave_dst[pl] = AUX_SLC_BUF + 0x10000u + (pl << 14);
-                g_aux.pending++;
-                if (send_nand_read_slc_ipc(g_aux.s4_ch, g_aux.s4_ce, g_aux.s4_lun,
-                                           (uint16_t)((g_aux.s4_sblk << 2) + pl), g_aux.s4_npg,
-                                           (uint8_t)pl, g_ipc_gen) != 0) {
-                    aux_finish(0xFFFEu);
-                    return;
-                }
-            }
-            return;
-        }
-        aux_finish(0u);
-        return;
-    }
-    /* Mode 1: Multi-channel 4-plane SLC throughput sweep (sub=0 optional erase, sub=1 write burst) */
-    uint16_t *sblk_tbl = (uint16_t *)AUX_SLOT_MAP_ADDR;
-    uint16_t *die_npg  = (uint16_t *)AUX_MF_CHAIN_ADDR;
-    if (g_aux.sub == 0u) {
-        uint32_t pushed = 0u;
-        while (g_aux.s4_inf < g_aux.s4_max_inf && g_aux.s4_cur_d < g_aux.s4_ndies) {
-            uint32_t tag = 0xFFu;
-            for (uint32_t t = 0u; t < g_aux.s4_max_inf; t++) {
-                if (!g_aux.s4_tag_act[t]) { tag = t; break; }
-            }
-            if (tag >= 112u) break;
-            uint32_t d = g_aux.s4_cur_d;
-            uint16_t ch, ce, lun;
-            aux_slc4_die_tuple(d, &ch, &ce, &lun);
-            uint16_t sblks[4] = { sblk_tbl[d], 0u, 0u, 0u };
-            g_ipc_gen++;
-            if (hs2_batch_push(0xAEu, (uint8_t)tag, g_ipc_gen, 0xFFu, ch, ce, lun, 0u, sblks, 0u) != 0) break;
-            g_aux.s4_cur_d++;
-            g_aux.s4_tag_act[tag] = 1u;
-            g_aux.s4_tag_gen[tag] = g_ipc_gen;
-            g_aux.s4_tag_die[tag] = (uint16_t)d;
-            g_aux.s4_inf++;
-            pushed++;
-        }
-        if (pushed) hs2_batch_ring_doorbell();
-        if (g_aux.s4_inf == 0u && g_aux.s4_cur_d >= g_aux.s4_ndies) {
-            g_aux.s4_t_er = gfrc_lo() - g_aux.s4_t0;
-            cmd->res2 = g_aux.s4_t_er;
-            if (g_aux.err_st != 0u) { cmd->res3 = g_aux.s4_err_cnt; aux_finish(g_aux.err_st); return; }
-            g_aux.sub = 1u;
-            g_aux.s4_done = 0u;
-            g_aux.s4_cur_d = 0u;
-            g_aux.s4_t0 = gfrc_lo();
-        } else {
-            return;
-        }
-    }
-    if (g_aux.sub == 1u) {
-        uint32_t total = (uint32_t)g_aux.s4_ndies * (uint32_t)g_aux.s4_npages;
-        uint32_t dram_src = (g_aux.s4_flags & 2u) ? 0u : AUX_SLC_BUF;
-        uint32_t use_p0   = (g_aux.s4_flags & 4u) ? 1u : 0u;
-        uint32_t pushed = 0u;
-        while (g_aux.s4_inf < g_aux.s4_max_inf) {
-            uint32_t tag = 0xFFu;
-            for (uint32_t t = 0u; t < g_aux.s4_max_inf; t++) {
-                if (!g_aux.s4_tag_act[t]) { tag = t; break; }
-            }
-            if (tag >= 112u) break;
-            uint32_t found = 0xFFFFu;
-            for (uint32_t k = 0u; k < g_aux.s4_ndies; k++) {
-                uint32_t d = g_aux.s4_cur_d + k;
-                if (d >= g_aux.s4_ndies) d -= g_aux.s4_ndies;
-                if (die_npg[d] >= g_aux.s4_npages) continue;
-                uint16_t ch, ce, lun;
-                aux_slc4_die_tuple(d, &ch, &ce, &lun);
-                uint32_t did = p6_die_idx(ch, ce, lun);
-                if (!p6_die_is_busy(did)) { found = d; break; }
-            }
-            if (found == 0xFFFFu) break;
-            uint8_t pslot = 0xFFu;
-            if (use_p0) {
-                uint32_t u01 = mmio_read32(0xa3040010u);
-                uint32_t lim = mmio_read32(0xa304000cu);
-                if ((u01 & 0x7FFFu) + 48u > (lim & 0x7FFFu)) break;
-                uint16_t tmp_b[16];
-                uint32_t ok = 1u;
-                for (uint32_t i = 0u; i < 16u; i++) {
-                    uint32_t b = 0xFFFFu;
-                    for (uint32_t sp = 0u; sp < 64u; sp++) {
-                        uint32_t raw = mmio_read32(0xa3040004u);
-                        if (raw & 0x40000000u) { b = raw & 0x7FFFu; break; }
-                    }
-                    if (b == 0xFFFFu) {
-                        for (uint32_t j = 0u; j < i; j++) mmio_write32(0xa3040000u, tmp_b[j]);
-                        ok = 0u; break;
-                    }
-                    tmp_b[i] = (uint16_t)b;
-                }
-                if (!ok) break;
-                uint32_t sbase = HS2_PRE_BID_SRAM + (tag << 5);
-                for (uint32_t i = 0u; i < 8u; i++) {
-                    mmio_write32(sbase + (i << 2), (uint32_t)tmp_b[i * 2u] | ((uint32_t)tmp_b[i * 2u + 1u] << 16));
-                }
-                pslot = (uint8_t)tag;
-            }
-            uint16_t ch, ce, lun;
-            aux_slc4_die_tuple(found, &ch, &ce, &lun);
-            uint32_t did = p6_die_idx(ch, ce, lun);
-            uint16_t sb = sblk_tbl[found];
-            uint16_t sblks[4] = { sb, sb, sb, sb };
-            uint16_t npg = die_npg[found];
-            g_ipc_gen++;
-            if (hs2_batch_push(0xADu, (uint8_t)tag, g_ipc_gen, pslot, ch, ce, lun, npg, sblks, dram_src) != 0) {
-                if (pslot < 120u) {
-                    uint32_t sbase = HS2_PRE_BID_SRAM + (tag << 5);
-                    for (uint32_t i = 0u; i < 8u; i++) {
-                        uint32_t w = mmio_read32(sbase + (i << 2));
-                        mmio_write32(0xa3040000u, w & 0xFFFFu);
-                        mmio_write32(0xa3040000u, w >> 16);
-                    }
-                }
-                break;
-            }
-            p6_die_set_busy(did);
-            die_npg[found] = (uint16_t)(npg + 1u);
-            g_aux.s4_tag_act[tag] = 1u;
-            g_aux.s4_tag_gen[tag] = g_ipc_gen;
-            g_aux.s4_tag_die[tag] = (uint16_t)found;
-            g_aux.s4_inf++;
-            g_aux.s4_cur_d = found + 1u;
-            if (g_aux.s4_cur_d >= g_aux.s4_ndies) g_aux.s4_cur_d = 0u;
-            pushed++;
-        }
-        if (pushed) hs2_batch_ring_doorbell();
-        if (g_aux.s4_inf == 0u && g_aux.s4_done >= total) {
-            cmd->res0 = gfrc_lo() - g_aux.s4_t0;
-            cmd->res1 = g_aux.s4_done;
-            cmd->res3 = g_aux.s4_err_cnt;
-            aux_finish(g_aux.err_st);
-        }
-    }
-}
 
 static void aux_step(void) {
     volatile struct zns_mailbox *mb   = (volatile struct zns_mailbox *)MAILBOX_ADDR;
@@ -5287,10 +5248,6 @@ static void aux_step(void) {
         return;
     }
 
-    if (g_aux.op == AUX_OP_SLC4_BENCH) {
-        aux_slc4_pump();
-        return;
-    }
     /* ---------- AUX_OP_ERASE_BLKS (op=6): erase cmd->arg0 descriptors @ AUX_SLC_BUF ---------- */
     if (g_aux.op == AUX_OP_ERASE_BLKS) {
         if (g_aux.idx < g_aux.cnt) {
@@ -5780,31 +5737,6 @@ static void aux_on_erase_done(uint16_t st) {
 }
 
 static void aux_on_hs2_done(uint16_t st, uint8_t gen, uint32_t tag) {
-    if (g_aux.op == AUX_OP_SLC4_BENCH) {
-        if (tag >= 112u || !g_aux.s4_tag_act[tag] || g_aux.s4_tag_gen[tag] != gen) return;
-        g_aux.s4_tag_act[tag] = 0u;
-        if (g_aux.s4_inf > 0u) g_aux.s4_inf--;
-        if (st != 0u) {
-            g_aux.s4_err_cnt++;
-            if (g_aux.err_st == 0u) g_aux.err_st = st;
-        }
-        volatile struct zns_aux_cmd *cmd = (volatile struct zns_aux_cmd *)AUX_CMD_ADDR;
-        if (g_aux.s4_mode == 0u) {
-            uint32_t dt = gfrc_lo() - g_aux.s4_t0;
-            if (g_aux.sub == 0u) { cmd->res2 = dt; g_aux.sub = 1u; }
-            else if (g_aux.sub == 1u) { cmd->res0 = dt; cmd->res1 = 1u; g_aux.sub = 2u; }
-        } else if (g_aux.s4_mode == 1u) {
-            if (g_aux.sub == 1u) {
-                uint16_t ch, ce, lun;
-                aux_slc4_die_tuple(g_aux.s4_tag_die[tag], &ch, &ce, &lun);
-                p6_die_clr_busy(p6_die_idx(ch, ce, lun));
-                g_aux.s4_done++;
-                cmd->progress = g_aux.s4_done;
-            }
-        }
-        aux_slc4_pump();
-        return;
-    }
     if (g_aux.op == AUX_OP_RELOC_ZONE) {
         if (tag >= 28u || !g_aux.r_wr_act[tag] || g_aux.r_wr_gen[tag] != gen) return;
         g_aux.r_wr_act[tag] = 0u;
@@ -5955,19 +5887,11 @@ static void aux_on_hs3_done(uint16_t st, uint8_t raw_st, uint8_t gen, uint32_t t
         } else if (g_aux.op == AUX_OP_RECOVER_WAL && g_aux.sub >= 4u) {
             if (g_aux.err_st == 0u) g_aux.err_st = st;
         }
-        else if (g_aux.op == AUX_OP_SLC4_BENCH) {
-            if (g_aux.err_st == 0u) g_aux.err_st = st;
-        }
     }
     if (g_aux.pending > 0u) g_aux.pending--;
     if (g_aux.pending > 0u) return;
     if (g_aux.err_st != 0u) {
         aux_step();
-        return;
-    }
-    if (g_aux.op == AUX_OP_SLC4_BENCH) {
-        g_aux.sub = 3u;
-        aux_slc4_pump();
         return;
     }
     if (g_aux.op == AUX_OP_LOAD_ZMAP) {
@@ -6243,33 +6167,6 @@ static void zns_aux_start(uint8_t ping_epoch) {
             }
         }
         g_aux.r_er_idx = 0u;
-    } else if (g_aux.op == AUX_OP_SLC4_BENCH) {
-        g_aux.s4_mode  = (uint8_t)(cmd->arg1 & 0xFFu);
-        g_aux.s4_flags = (uint8_t)((cmd->arg1 >> 8) & 0xFFu);
-        if (g_aux.s4_mode == 0u || g_aux.s4_mode == 2u) {
-            g_aux.s4_ch   = (uint16_t)(cmd->arg0 & 7u);
-            g_aux.s4_ce   = (uint16_t)((cmd->arg0 >> 8) & 7u);
-            g_aux.s4_lun  = (uint16_t)((cmd->arg0 >> 16) & 3u);
-            g_aux.s4_sblk = (uint16_t)((cmd->arg0 >> 20) & 0x3FFu);
-            g_aux.s4_npg  = (uint16_t)((cmd->arg1 >> 16) & 0x3FFu);
-        } else if (g_aux.s4_mode == 1u) {
-            g_aux.s4_nch     = (uint8_t)(cmd->arg0 & 0xFFu);
-            g_aux.s4_dpc     = (uint8_t)((cmd->arg0 >> 8) & 0xFFu);
-            g_aux.s4_npages  = (uint16_t)((cmd->arg0 >> 16) & 0xFFu);
-            g_aux.s4_max_inf = (uint8_t)((cmd->arg0 >> 24) & 0xFFu);
-            if (g_aux.s4_nch < 1u || g_aux.s4_nch > 8u) g_aux.s4_nch = 8u;
-            if (g_aux.s4_dpc < 1u || g_aux.s4_dpc > 32u) g_aux.s4_dpc = 1u;
-            if (g_aux.s4_npages < 1u) g_aux.s4_npages = 1u;
-            if (g_aux.s4_max_inf < 1u || g_aux.s4_max_inf > 112u) g_aux.s4_max_inf = 64u;
-            g_aux.s4_ndies = (uint16_t)((uint32_t)g_aux.s4_nch * (uint32_t)g_aux.s4_dpc);
-            memzero((void *)AUX_MF_CHAIN_ADDR, 512u);
-            for (uint32_t i = 0u; i < 8u; i++) g_p6_die_busy[i] = 0u;
-            g_aux.sub   = (g_aux.s4_flags & 1u) ? 0u : 1u;
-            g_aux.s4_t0 = gfrc_lo();
-        } else {
-            aux_finish(0xFF01u);
-            return;
-        }
     } else {
         aux_finish(0xFF01u);
         return;
@@ -6361,7 +6258,7 @@ static volatile uint32_t g_in_q1_drain;
  * starving QD > 4 whenever IPC 294 is busy. Drain waiting Q1 + Q2 commands cleanly ONLY at outer FE boundaries! */
 void zns_io_dispatch(uint32_t slot_id, uint32_t orig_flags);
 static __attribute__((noinline)) void zns_drain_q1_fifo(void) {
-    if (g_in_q1_drain || g_p6_in_pump || g_in_dma_svc) return;
+    if (g_in_q1_drain || g_in_dma_svc) return;
     if ((hw_fifo_status() & (1u << 1)) == 0u) return;
     g_in_q1_drain = 1u;
     uint32_t t_q0 = gfrc_lo();
@@ -6511,44 +6408,26 @@ static void zns_nand_ipc_done_cb(uint32_t reply_msg) {
                     mb->nand_err_cnt++;
                     if (mb->nand_first_err_st == 0u) mb->nand_first_err_st = cst;
                     if (g_nand.err_st == 0u) g_nand.err_st = cst;
-                    for (uint32_t k = 0; k < g_rd_pipe[ctag].n_lbas; k++) {
-                        uint32_t bi = g_rd_pipe[ctag].bidx[k];
-                        if (bi < g_rd_batch_cnt && g_rd_batch[bi].err_st == 0u) g_rd_batch[bi].err_st = cst;
-                    }
                 }
                 if (cok && cst == 0u) {
                     uint32_t nl = g_rd_pipe[ctag].n_lbas;
-                    uint32_t staged = (g_rd_nlba <= g_cur_win) ? 1u : 0u;
                     for (uint32_t k = 0; k < nl; k++) {
                         uint16_t bid = cbids[g_rd_pipe[ctag].cw[k]];
-                        uint32_t bi  = g_rd_pipe[ctag].bidx[k];
-                        uint32_t dslot = (staged && bi < g_rd_batch_cnt)
-                                         ? g_rd_batch[bi].slot_id : g_nand.slot_id;
                         if (bid != 0xFFFFu) {
-                            uint32_t dst = staged
-                                ? (RD_STAGE_BUF_BASE + (((uint32_t)g_rd_batch[bi].buf_lba_off + g_rd_pipe[ctag].dma_idx[k]) << 12))
-                                : FW_HOST_DMA_GETBUF(dslot, g_rd_pipe[ctag].dma_idx[k]);
-                            fast_copy_to_host_4k(dst, 0x20000000u + (uint32_t)bid * 0x1300u, dslot);
-                        } else {
-                            if (g_nand.err_st == 0u) g_nand.err_st = 0xFFFBu;
-                            if (bi < g_rd_batch_cnt && g_rd_batch[bi].err_st == 0u) g_rd_batch[bi].err_st = 0xFFFBu;
+                            uint32_t dst = FW_HOST_DMA_GETBUF(g_nand.slot_id, g_rd_pipe[ctag].dma_idx[k]);
+                            fast_copy_to_host_4k(dst, 0x20000000u + (uint32_t)bid * 0x1300u, g_nand.slot_id);
+                        } else if (g_nand.err_st == 0u) {
+                            g_nand.err_st = 0xFFFBu;
                         }
                     }
                     free_pool0_bids(cbids);
                 } else {
                     if (cok) free_pool0_bids(cbids);
-                    if (!sched_retry && cst == 0u) {
-                        if (g_nand.err_st == 0u) g_nand.err_st = 0xFFFBu;
-                        for (uint32_t k = 0; k < g_rd_pipe[ctag].n_lbas; k++) {
-                            uint32_t bi = g_rd_pipe[ctag].bidx[k];
-                            if (bi < g_rd_batch_cnt && g_rd_batch[bi].err_st == 0u) g_rd_batch[bi].err_st = 0xFFFBu;
-                        }
-                    }
+                    if (!sched_retry && cst == 0u && g_nand.err_st == 0u) g_nand.err_st = 0xFFFBu;
                 }
                 g_rd_pipe[ctag].active = 0u;
                 if (g_rd_pending > 0u) g_rd_pending--;
                 if (g_rd_pending == 0u) {
-                    /* Bounded single-page EM1 hardware retry (r5=1) for legacy barrier read */
                     int launched_retry = 0;
                     for (uint32_t t = 0; t < g_rd_n_slots; t++) {
                         if (g_rd_pipe[t].retry_st == 1u) {
@@ -6566,10 +6445,6 @@ static void zns_nand_ipc_done_cb(uint32_t reply_msg) {
                             }
                             g_rd_pipe[t].active = 0u;
                             if (g_nand.err_st == 0u) g_nand.err_st = 0xFFFEu;
-                            for (uint32_t k = 0; k < g_rd_pipe[t].n_lbas; k++) {
-                                uint32_t bi = g_rd_pipe[t].bidx[k];
-                                if (bi < g_rd_batch_cnt && g_rd_batch[bi].err_st == 0u) g_rd_batch[bi].err_st = 0xFFFEu;
-                            }
                         }
                     }
                     if (!launched_retry) {
@@ -6577,13 +6452,7 @@ static void zns_nand_ipc_done_cb(uint32_t reply_msg) {
                         mb->prof_ops += g_rd_n_slots;
                         g_nand.op = NAND_OP_IDLE;
                         mb->dbg_nand_op = NAND_OP_IDLE;
-                        if (g_rd_batch_cnt <= 1u && g_nand.err_st != 0u) {
-                            g_rd_batch_cnt = 0u;
-                            zns_fail_active_slot(g_nand.slot_id, NVME_SC_UNRECOVERED_READ);
-                        } else {
-                            g_rd_batch_dma_idx = 0u;
-                            zns_finish_rd_batch_step();
-                        }
+                        zns_finish_rd_batch_step();
                     }
                 }
             }
@@ -6633,13 +6502,14 @@ static void zns_nand_ipc_done_cb(uint32_t reply_msg) {
 
     /* Coalesced HS2 DRAM completion ring doorbell (0xFF) OR legacy single-reply (0xC0..0xFE) */
     if (tag_byte == 0xFFu) {
+        g_hs0_self_wake_armed = 0u;
         uint32_t t_hs2_0 = gfrc_lo();
         volatile struct hs2_ring_hdr *hdr = (volatile struct hs2_ring_hdr *)HS2_RING_BASE;
         volatile struct hs2_cqe      *cq  = (volatile struct hs2_cqe *)(HS2_RING_BASE + 0x40u);
         for (;;) {
             uint32_t tail = hdr->tail;
             __asm__ volatile ("dsync" ::: "memory");
-            while (hdr->head != tail) {
+            while ((int32_t)(tail - hdr->head) > 0) {
                 volatile struct hs2_cqe *e = &cq[hdr->head & (HS2_RING_SIZE - 1u)];
                 uint16_t cst = e->status;
                 uint8_t  cgn = e->gen;
@@ -6664,7 +6534,9 @@ static void zns_nand_ipc_done_cb(uint32_t reply_msg) {
                 if (g_nand.op == NAND_OP_AUX) {
                     aux_on_hs2_done(cst, cgn, ctg);
                 } else if (g_nand.op == NAND_OP_IDLE) {
+                    uint32_t td0 = gfrc_lo();
                     p6_on_hs2_done(cst, cgn, ctg);
+                    ((volatile uint32_t *)0x42210B40u)[4] += (gfrc_lo() - td0);
                 } else if (g_nand.op == NAND_OP_WAL) {
                     wal_on_hs2_done(cst, cgn, ctg);
                 } else if ((g_nand.op == NAND_OP_WRITE || g_nand.op == NAND_OP_FINISH) &&
@@ -6702,8 +6574,13 @@ static void zns_nand_ipc_done_cb(uint32_t reply_msg) {
                 }
             }
             if (g_nand.op != NAND_OP_AUX) {
+                volatile uint32_t *pf = (volatile uint32_t *)0x42210B40u;
+                uint32_t tp0 = gfrc_lo();
+                if (zns_drain_hs1_cq() > 0u) pf[7]++;
+                uint32_t tp1 = gfrc_lo(); pf[2] += (tp1 - tp0);
                 zns_service_host_dma_now();
                 zns_drain_q1_fifo();
+                pf[0] += (gfrc_lo() - tp1);
                 zns_pump_queue();
             }
             if ((uint32_t)(gfrc_lo() - t_hs2_0) >= 1800000u && hdr->head != hdr->tail) {
@@ -6720,57 +6597,6 @@ static void zns_nand_ipc_done_cb(uint32_t reply_msg) {
             if (hdr->head == hdr->tail) break;
             hdr->doorbell_pending = 1u;
             __asm__ volatile ("dsync" ::: "memory");
-        }
-        return;
-    }
-    if ((tag_byte & 0xC0u) == 0xC0u) {
-        uint32_t tag = (uint32_t)(tag_byte & 0x3Fu);
-        if (g_nand.op == NAND_OP_IDLE) {
-            p6_on_hs2_done(st, gen, tag);
-            return;
-        }
-        if (tag >= WR_WL_PIPE_MAX || !g_wr_pipe[tag].active || g_wr_pipe[tag].gen != gen) {
-            return;
-        }
-        if (g_nand.op != NAND_OP_WRITE && g_nand.op != NAND_OP_FINISH) return;
-        if (g_wr_pipe[tag].clears_wbuf) {
-            uint32_t fz = g_wr_pipe[tag].z;
-            if (st == 0u && fz < ZNS_NUM_ZONES) wbuf_clear(&zt[fz]);
-            g_wr_zbuf_busy = 0u;
-        }
-        g_wr_pipe[tag].active = 0u;
-        if (g_wr_pending > 0u) g_wr_pending--;
-        if (g_wr_pending > 0u) return;
-
-        g_nand.wr_flushing_active = 0u;
-        mb->prof_nand_ticks += (gfrc_lo() - g_t_nand_start);
-        mb->prof_ops += g_wr_wave_cnt;
-        if (g_nand.err_st != 0u) {
-            zns_fail_active_slot(g_nand.slot_id, NVME_SC_WRITE_FAULT);
-            return;
-        }
-        /* Commit Foggy or Fine progress for this wave cleanly */
-        uint32_t wz = g_nand.wr_wave_z;
-        if (wz < ZNS_NUM_ZONES) {
-            if (g_nand.wr_wave_is_fine) {
-                if (g_nand.wr_wave_next_end > zt[wz].fine_end) {
-                    zt[wz].fine_end = g_nand.wr_wave_next_end;
-                }
-            } else {
-                if (g_nand.wr_wave_next_end > zt[wz].foggy_end) {
-                    zt[wz].foggy_end = g_nand.wr_wave_next_end;
-                }
-                /* Immediately advance fine_end across single-pass edge WLs (0..7, 1400..1415, 2808..2815) */
-                while (zt[wz].fine_end < zt[wz].foggy_end &&
-                       !is_qlc_2pass_npg(rel_wl_to_npg(zt[wz].fine_end))) {
-                    zt[wz].fine_end++;
-                }
-            }
-        }
-        if (g_nand.op == NAND_OP_FINISH) {
-            kick_next_nand_finish();
-        } else {
-            kick_next_nand_write();
         }
         return;
     }
@@ -6866,21 +6692,29 @@ void zns_init_hw_ns1(void) {
         sp->init_min_spare = 100u;
         sp->cur_min_spare  = 100u;
     }
+    zns_thermal_init();
     memzero((void *)WAL_FLUSHED_LBA_ADDR, ZNS_NUM_ZONES * 4u);
     g_cur_is_fua = 0u;
     memzero((void *)HS2_RING_BASE, 4096u);
     memzero((void *)HS2_STATE_BASE, 0x6200u); /* zeroes 0x42218000..0x4221E200 incl. 128-tag & EM1 early-release table */
-    mmio_zero(HS3_RING_BASE, 0x3C20u);
-    mmio_zero(HS2_BATCH_RING_BASE, 0x2000u); /* zeroes batch ring + 3K clean_flag + 1K req_tag + 1K tag_state (< 0x10070000!) */
+    memzero((void *)0x4224D000u, 0x2000u);    /* zeroes HS2_WL_JOBS_ADDR[256] JIT subpage job table */
+    mmio_zero(HS3_RING_BASE, 0x4800u); /* zeroes HS3 rings + HS1 ring/pend/cp_jobs + HS2 scratch/CONT_Q (<0x10074800!) */
+    mmio_zero(HS2_BATCH_RING_BASE, 0x2000u); /* zeroes batch ring + 3K clean_flag + 2K uint16 req_tag (< 0x10070000!) */
+    mmio_zero(HS2_TAG_STATE_SRAM, 0x800u);   /* zeroes 256 x 8 B HS2 tag_state */
     memzero((void *)PIPE_STATE_V2_ADDR, 0x2100u);
     memzero((void *)P6_RD_CTX_ADDR, RD_CTX_MAX * sizeof(struct p6_rd_ctx));
     memzero((void *)P6_RD_PIPE_ADDR, P6_RD_PIPE_MAX * sizeof(struct p6_rd_pipe));
+    memzero((void *)P6_WR_PIPE_ADDR, P6_WR_WL_PIPE_MAX * sizeof(struct p6_wr_pipe));
     memzero((void *)g_p6_rd_dm, sizeof(g_p6_rd_dm));
     memzero((void *)g_p6_rd_die_cnt, sizeof(g_p6_rd_die_cnt));
     memzero((void *)g_p6_ch_rd_cnt, sizeof(g_p6_ch_rd_cnt));
     g_p6_rd_hs1_cnt = 0u;
+    g_p6_wr_hs1_cnt = 0u;
     g_p6_rd_wait_dma_bm[0] = 0u; g_p6_rd_wait_dma_bm[1] = 0u;
     g_p6_rd_free_ctx_bm[0] = 0xFFFFFFFFu; g_p6_rd_free_ctx_bm[1] = 0xFFFFFFFFu;
+    for (uint32_t i = 0u; i < 7u; i++) g_p6_wr_free_bm[i] = 0xFFFFFFFFu;
+    g_p6_wr_free_bm[7] = 0x0000FFFFu;
+    g_wr_lbas_sram = 0u;
     g_hs1_sq_prod   = 0u;
     g_hs1_cq_cons   = 0u;
     g_hs1_active    = 0u;
@@ -6888,6 +6722,9 @@ void zns_init_hw_ns1(void) {
     memzero((void *)HS1_RING_ADDR, sizeof(struct hs1_rd_ring));
     memzero((void *)0x4220E6C0u, 0x60u);
     *(volatile uint32_t *)0x4220E6C4u = 3u; /* HS3 fast zero-MMIO BD+P0 passback ON at boot */
+    /* Profile 1 (4 KiB Auto-PRP FIFO 2/3): exact 4096 B without 4 B E2E CRC at +0x1000 (keeps shared Pool-0/1 metadata clean!) */
+    mmio_write32(0xa13207f0u, 0x08001000u);
+    mmio_write32(0xa13208e8u, 0x0ffced00u);
     zmap_cache_invalidate_all();
     g_hs2_clean_active = 0u;
     g_smart_rd_pending = 0u;
@@ -6913,16 +6750,17 @@ void zns_init_hw_ns1(void) {
     g_p6_rd_dma_pages    = 0u;
     g_p6_wr_dma_cnt      = 0u;
     g_p6_rd_active       = 0u;
-    *(volatile uint32_t *)(BATCH_STATS_ADDR + 0xE4u) = 0u; /* q0_mode=0 (Queue 6) at boot */
     *(volatile uint32_t *)(BATCH_STATS_ADDR + 0xE8u) = 1u; /* wr_wb_mode=1 (NVMe VWC=1 write-back + FLUSH/FUA SLC WAL durability) */
-    *(volatile uint32_t *)(BATCH_STATS_ADDR + 0xECu) = 1u; /* zero-copy HS0 HostDMA->Pool-0 Foggy handoff ON! */
-    for (uint32_t i = 0u; i < 4u; i++) g_pre_free_bm[i] = 0xFFFFFFFFu;
+    *(volatile uint32_t *)(BATCH_STATS_ADDR + 0xECu) = 1u; /* HS1 write offload ON */
+    *(volatile uint32_t *)(BATCH_STATS_ADDR + 75u * 4u) = 0u; /* opt_dis=0: JIT ON, HS2 APEX Burst ON, ZC ON! */
+    g_wr_cnt_sram = 0u; g_nand_wr_cnt_sram = 0u; g_wl_staged_cnt = 0u; g_hs0_self_wake_armed = 0u;
+    g_zc_retained_wls = 0u;
+    for (uint32_t i = 0u; i < 4096u; i++) mmio_write32(PRE_BID_TBL_ADDR + (i << 2), 0xFFFFFFFFu);
+    mmio_zero(0x10034000u, 0x2000u); /* zeroes HS2_WL_JOBS 8 KiB SRAM */
+    for (uint32_t i = 0u; i < 4u; i++) g_zc_free_bm[i] = 0xFFFFFFFFu;
     for (uint32_t i = 0u; i < ZNS_OPEN_BUFS; i++) {
-        g_oz_pre[i].acc_slot = 0xFFu;
-        g_oz_pre[i].acc_wl   = 0xFFFFFFFFu;
-        g_oz_pre[i].acc_cnt  = 0u;
-        g_oz_pre[i].q_head   = 0u;
-        g_oz_pre[i].q_tail   = 0u;
+        g_zc[i].acc_slot = 0xFFu; g_zc[i].acc_wl = 0xFFFFFFFFu; g_zc[i].acc_cnt = 0u;
+        g_zc[i].valid_bm = 0u;
     }
     g_p6_rd_need_sub_bm[0] = 0u; g_p6_rd_need_sub_bm[1] = 0u;
     g_p6_rd_retry_active = 0u;
@@ -6972,14 +6810,6 @@ void zns_init_hw_ns1(void) {
     for (uint32_t r = 0; r < 4; r++) {
         mb->ring_cnt[r] = FW_HIF_RING_CNT(r);
     }
-    for (uint32_t i = 0; i < 5; i++) {
-        mb->hif_5b4[i] = mmio_read32(0xa13205b4u + i * 4u);
-    }
-
-    mb->hw_ns1_before[0] = mmio_read32(0xa1021000u);
-    mb->hw_ns1_before[1] = mmio_read32(0xa1022000u);
-    mb->hw_ns1_before[2] = mmio_read32(0xa1028000u);
-    mb->hw_ns1_before[3] = mmio_read32(0xa1026000u);
 
     uint32_t fmt   = FW_GET_NS_FMT(1);
     uint32_t lbads = FW_GET_NS_LBADS(1);
@@ -7042,15 +6872,15 @@ void zns_init_hw_ns1(void) {
     *(volatile uint32_t *)0x800154e0u = 0x20df6bacu;
     *(volatile uint32_t *)0x800154e4u = 0x20df6bacu;
 
-    /* Route 0x79 (Zone Mgmt Send) and 0x7D (Zone Append) to HS0 Q2 in MMIO & FEConfig */
+    /* Route 0x79 (Zone Mgmt Send) to HS0 Q2, and 0x7D (Zone Append) to HS0 Q1 with full HIF Auto-PRP (matching 0x01 Write) */
     *(volatile uint32_t *)0x20fbe4b4u = 0x80056079u;
-    *(volatile uint32_t *)0x20fbe4ccu = 0x8005607du;
+    *(volatile uint32_t *)0x20fbe4ccu = 0x80151e7du;
     *(volatile uint32_t *)0x20fbe4d0u = 0x00000000u;
-    *(volatile uint32_t *)0x20fbe4d4u = 0x0000003du;
+    *(volatile uint32_t *)0x20fbe4d4u = 0x000060ffu;
     mmio_write32(0xa1020100u, 0x80056079u);
-    mmio_write32(0xa1020120u, 0x8005607du);
+    mmio_write32(0xa1020120u, 0x80151e7du);
     mmio_write32(0xa1020124u, 0x00000000u);
-    mmio_write32(0xa1020128u, 0x0000003du);
+    mmio_write32(0xa1020128u, 0x000060ffu);
 
     uint32_t irq_st;
     __asm__ volatile ("clri %0" : "=r"(irq_st) :: "memory");
@@ -7264,22 +7094,15 @@ uint32_t zns_get_log_page(uint32_t sqe_addr, uint32_t slot_id) {
             }
         } else if (lid == 0x02u) {
             smart_flush_rd_lbas();
+            if (g_rd_cnt_sram > mb->read_cnt)  mb->read_cnt  = g_rd_cnt_sram;
+            if (g_wr_cnt_sram > mb->write_cnt) mb->write_cnt = g_wr_cnt_sram;
             volatile struct smart_persist *sp = (volatile struct smart_persist *)SMART_PERSIST_ADDR;
-            /* Lock-free hardware sensor reads:
-             *  1. Stock ASIC temp ring accessor 0x20dd45d0(0) (Q12.4 C from 0x20e73834, zero MMIO/sleep/ASSERT!)
-             *     with passive read-only 0xa5000018 fallback.
-             *  2. Stock I2C PCB/Board sensor leaf 0x20e2a204 (signed C from DCCM 0x8001dae8). */
-            int32_t q4 = (int32_t)(int16_t)((fn_u32_1)0x20dd45d0u)(0u);
-            int32_t comp_c = q4 >> 4;
-            uint32_t raw_adc = mmio_read32(0xa5000018u) & 0xFFFu;
-            int32_t asic_c = comp_c;
-            if (raw_adc > 100u && raw_adc < 4090u) {
-                int32_t adc_c = ((((int32_t)((raw_adc * 239u) / 4094u)) << 4) - 1212) >> 4;
-                if (adc_c >= 0 && adc_c <= 125) asic_c = adc_c;
-            }
-            if (q4 == 0 || comp_c < 0 || comp_c > 125) comp_c = (asic_c >= 0 && asic_c <= 125) ? asic_c : 35;
-            int32_t board_c = (int32_t)(int8_t)((fn_u32_0)0x20e2a204u)();
-            if (board_c < 0 || board_c > 125) board_c = comp_c;
+            volatile struct zns_thermal_state *th = (volatile struct zns_thermal_state *)THERMAL_STATE_ADDR;
+            /* Refresh live ASIC PVT ADC + PCB I2C board sensor + hysteresis thermal throttle (bounded <=5 ms, zero ASSERT) */
+            zns_thermal_poll(1);
+            int32_t asic_c  = (th->magic == THERMAL_MAGIC) ? th->asic_c  : 40;
+            int32_t board_c = (th->magic == THERMAL_MAGIC) ? th->board_c : asic_c;
+            int32_t comp_c  = (th->magic == THERMAL_MAGIC) ? th->comp_c  : ((asic_c > board_c) ? asic_c : board_c);
             uint16_t comp_k  = (uint16_t)(comp_c + 273);
             uint16_t asic_k  = (uint16_t)(asic_c + 273);
             uint16_t board_k = (uint16_t)(board_c + 273);
@@ -7290,13 +7113,13 @@ uint32_t zns_get_log_page(uint32_t sqe_addr, uint32_t slot_id) {
                 if (avail_spare > 100u) avail_spare = 100u;
             }
             uint64_t tot_erases = ((sp->magic == SMART_PERSIST_MAGIC) ? sp->base_erases : 0ull) + (uint64_t)mb->nand_er_cnt;
-            /* 7,152 zones x 96 blks = 686,592 blks/drive; 10 full-drive cycles = 1% of 1000-cycle QLC rating */
+            /* 1,788 zones x 384 blks = 686,592 blks/drive; 10 full-drive cycles = 1% of 1000-cycle QLC rating */
             uint32_t pct_used = ((uint32_t)(tot_erases >> 16)) / 105u;
             if (pct_used > 100u) pct_used = 100u;
 
             uint8_t crit = 0u;
             if (avail_spare < 10u) crit |= 0x01u;
-            if (asic_c >= 80)      crit |= 0x02u;
+            if (comp_c >= THERM_TMT2_ON_C || (th->magic == THERMAL_MAGIC && th->throttle_lvl >= 2u)) crit |= 0x02u;
             if (mb->nand_err_cnt > 0u) crit |= 0x04u;
 
             uint64_t tot_rd_lbas = ((sp->magic == SMART_PERSIST_MAGIC) ? sp->base_rd_lbas : 0ull) + sp->live_rd_lbas;
@@ -7317,11 +7140,20 @@ uint32_t zns_get_log_page(uint32_t sqe_addr, uint32_t slot_id) {
             *(uint64_t *)(b + 64)  = tot_rd_cmds;
             *(uint64_t *)(b + 80)  = tot_wr_cmds;
             *(uint64_t *)(b + 112) = (sp->magic == SMART_PERSIST_MAGIC) ? sp->power_cycles : 1ull;
+            *(uint64_t *)(b + 128) = (th->magic == THERMAL_MAGIC) ? (uint64_t)(th->uptime_secs / 3600u) : 0ull;
             *(uint64_t *)(b + 144) = (sp->magic == SMART_PERSIST_MAGIC) ? sp->unsafe_shutdowns : 0ull;
             *(uint64_t *)(b + 160) = (uint64_t)mb->nand_err_cnt;
             *(uint64_t *)(b + 176) = (uint64_t)mb->nand_err_cnt;
-            *(uint16_t *)(b + 200) = asic_k;  /* Temperature Sensor 1: Controller ASIC */
-            *(uint16_t *)(b + 202) = board_k; /* Temperature Sensor 2: PCB / Board */
+            if (th->magic == THERMAL_MAGIC) {
+                *(uint32_t *)(b + 192) = (th->warn_secs > 0u) ? ((th->warn_secs + 59u) / 60u) : 0u;
+                *(uint32_t *)(b + 196) = (th->crit_secs > 0u) ? ((th->crit_secs + 59u) / 60u) : 0u;
+                *(uint32_t *)(b + 216) = th->tmt1_trans;
+                *(uint32_t *)(b + 220) = th->tmt2_trans;
+                *(uint32_t *)(b + 224) = th->tmt1_secs;
+                *(uint32_t *)(b + 228) = th->tmt2_secs;
+            }
+            *(uint16_t *)(b + 200) = asic_k;  /* Temperature Sensor 1: Live Controller ASIC PVT Die */
+            *(uint16_t *)(b + 202) = board_k; /* Temperature Sensor 2: Live PCB / Board I2C */
         } else if (lid == 0x03u) {
             b[0] = 0x01u;
             b[8]  = 'G'; b[9]  = '0'; b[10] = 'Z'; b[11] = 'Z';
@@ -7370,158 +7202,36 @@ uint32_t zns_get_log_page(uint32_t sqe_addr, uint32_t slot_id) {
     return 0;
 }
 
-static int try_coalesce_next_write(void) {
-    volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
-    if (!mb->nand_mode || mb->dry_run || g_cur_is_fua || g_wr_batch_cnt >= WR_BATCH_MAX || g_io_head == g_io_tail) {
-        return 0;
-    }
-    uint16_t entry  = g_io_q[g_io_head & (IO_Q_SIZE - 1u)];
-    uint32_t nslot  = (uint32_t)(entry & 0x7FFFu);
-    uint32_t nis_q2 = (uint32_t)((entry >> 15) & 1u);
-    uint32_t *nsqe  = (uint32_t *)(SQE_SRAM_BASE + (nslot << 6));
-    uint32_t dw0    = nsqe[0];
-    uint32_t nop    = dw0 & 0xFFu;
-    if (nsqe[1] != 1u || (nop != 0x01u && nop != 0x7Du)) return 0;
-    if ((nsqe[4] & 0x40000000u) != 0u) return 0;
-    uint32_t nnlb = (nsqe[4] & 0xFFFFu) + 1u;
-    if (nnlb > ZNS_MAX_NLB || (g_wr_nlba + nnlb) > WR_BATCH_MAX_LBAS) return 0;
-
-    uint64_t exp_slba = g_wr_slba + (uint64_t)g_wr_nlba;
-    uint32_t z        = (uint32_t)(g_wr_slba >> ZNS_ZONE_SHIFT);
-    uint64_t zslba    = (uint64_t)z << ZNS_ZONE_SHIFT;
-    uint64_t end_lba  = zslba + (uint64_t)ZNS_ZONE_LBAS;
-    if ((uint64_t)nnlb > (end_lba - exp_slba)) return 0;
-
-    uint64_t nslba = ((uint64_t)nsqe[3] << 32) | (uint64_t)nsqe[2];
-    if (nop == 0x01u) {
-        if (nslba != exp_slba) return 0;
-    } else {
-        if (nslba != zslba) return 0;
-    }
-
-    uint32_t nbytes = nnlb << 12;
-    uint32_t nprp1  = mmio_read32(0xa1410020u + (nslot << 7));
-    if (nbytes > 8192u && (nprp1 & 0xFFFu) != 0u) return 0;
-
-    uint32_t win       = g_cur_win;
-    uint32_t alloc_pgs = (nnlb < win) ? nnlb : win;
-    if (alloc_pgs < 2u) alloc_pgs = 2u;
-    nsqe[0x28 / 4] = nbytes;
-    if (!FW_HOST_DMA_ALLOC(nslot, alloc_pgs << 12, nbytes)) return 0;
-
-    g_io_head++;
-    mb->write_cnt++;
-    uint32_t seq = mb->io_count++;
-    struct io_log_entry *log = (struct io_log_entry *)IO_LOG_ADDR;
-    uint32_t lidx = seq & 255u;
-    log[lidx].seq     = seq;
-    log[lidx].slot_id = nslot | (nis_q2 ? 0x8000u : 0u);
-    log[lidx].dw0     = dw0;
-    log[lidx].nsid    = 1u;
-    log[lidx].cdw10   = nsqe[2];
-    log[lidx].cdw11   = nsqe[3];
-    log[lidx].cdw12   = nsqe[4];
-    log[lidx].cdw13   = nsqe[5];
-
-    nsqe[0x20 / 4] = 0u;
-    ((volatile uint32_t *)CQE_DW1_ADDR)[nslot] = 0u;
-    *(uint16_t *)((uint8_t *)nsqe + 0x24) = 0u;
-    *(uint8_t *)(ERR_LOG_BASE + nslot * 0x14u + 0x10u) = 0u;
-
-    uint32_t b = g_wr_batch_cnt++;
-    g_wr_batch[b].slot_id     = (uint16_t)nslot;
-    g_wr_batch[b].is_q2       = (uint8_t)nis_q2;
-    g_wr_batch[b].is_append   = (uint8_t)(nop == 0x7Du ? 1u : 0u);
-    g_wr_batch[b].slba        = exp_slba;
-    g_wr_batch[b].nlb         = nnlb;
-    g_wr_batch[b].buf_lba_off = g_wr_nlba;
-    g_wr_batch_idx            = b;
-    g_wr_nlba                += nnlb;
-    g_wr_off                  = 0u;
-    zns_start_write_chunk(nslot);
-    return 1;
-}
 
 static void zns_write_dma_done_cb(uint32_t unused_r0, uint32_t slot_id) {
     (void)unused_r0;
     volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
     mb->prof_dma_ticks += (gfrc_lo() - g_t_dma_start);
-    uint32_t item_nlb = (g_wr_batch_cnt > 0u) ? g_wr_batch[g_wr_batch_idx].nlb : g_wr_nlba;
-    uint32_t buf_off  = (g_wr_batch_cnt > 0u) ? g_wr_batch[g_wr_batch_idx].buf_lba_off : 0u;
-    uint32_t rem   = item_nlb - g_wr_off;
+    uint32_t rem   = g_wr_nlba - g_wr_off;
     uint32_t win   = g_cur_win;
     uint32_t chunk = (rem > win) ? win : rem;
 
-    if (mb->nand_mode) {
-        /* Stage HostDMA chunk contiguously into WR_PIPE_BUF_BASE (up to 1 MiB) via 0x5c88 DMA,
-         * and scrub HostDMA E2E/metadata (+0x1000..+0x12ff) with uncached st.di! */
-        for (uint32_t i = 0; i < chunk; i++) {
-            uint32_t src = FW_HOST_DMA_GETBUF(slot_id, i);
-            fast_copy_from_host_4k(WR_PIPE_BUF_BASE + ((buf_off + g_wr_off + i) << 12), src, slot_id);
-            scrub_pool_meta(src);
-        }
-        g_wr_off += chunk;
-        mb->dbg_wr_off = g_wr_off;
-        if (g_wr_off < item_nlb) {
-            zns_start_write_chunk(slot_id);
-            return;
-        }
-        /* Release this slot's 33 HostDMA nodes immediately (data is staged in WR_PIPE_BUF_BASE!)
-         * so coalescing up to 8 slots (1 MiB = 16 WLs) never hits the 64-node HostDMA pool limit! */
-        FW_HOST_DMA_FREE(slot_id);
-        if (try_coalesce_next_write()) {
-            return;
-        }
-        volatile uint32_t *st = (volatile uint32_t *)BATCH_STATS_ADDR;
-        st[0]++;
-        st[1] += g_wr_batch_cnt;
-        if (g_wr_batch_cnt > st[2]) st[2] = g_wr_batch_cnt;
-        g_nand.op                 = NAND_OP_WRITE;
-        g_nand.slot_id            = g_wr_batch[0].slot_id;
-        g_nand.slba               = g_wr_slba;
-        g_nand.nlba_total         = g_wr_nlba;
-        g_nand.lba_done           = 0u;
-        g_nand.err_st             = 0u;
-        g_nand.wr_flushing_active = 0u;
-        mb->dbg_nand_op           = NAND_OP_WRITE;
-        kick_next_nand_write();
-        return;
-    }
-
-    uint64_t slba = g_wr_slba + (uint64_t)g_wr_off;
     for (uint32_t i = 0; i < chunk; i++) {
-        uint32_t lba = (uint32_t)(slba + (uint64_t)i);
         uint32_t src = FW_HOST_DMA_GETBUF(slot_id, i);
-        fast_copy_from_host_4k(RAM_BACKING_ADDR + (lba << 12), src, slot_id);
+        fast_copy_from_host_4k(WR_PIPE_BUF_BASE + ((g_wr_off + i) << 12), src, slot_id);
+        scrub_pool_meta(src);
     }
     g_wr_off += chunk;
+    mb->dbg_wr_off = g_wr_off;
     if (g_wr_off < g_wr_nlba) {
         zns_start_write_chunk(slot_id);
         return;
     }
-
-    struct zone_state *zt = (struct zone_state *)ZONE_TABLE_ADDR;
-    uint32_t z = (uint32_t)(g_wr_slba >> ZNS_ZONE_SHIFT);
-    if (z < ZNS_NUM_ZONES) {
-        uint64_t end_lba = (uint64_t)(z + 1u) << ZNS_ZONE_SHIFT;
-        uint64_t new_wp  = g_wr_slba + (uint64_t)g_wr_nlba;
-        if (new_wp >= end_lba) {
-            zone_leave_active_state(z);
-            zt[z].wp = end_lba; zt[z].written_end = end_lba; zt[z].state = ZS_FULL;
-        } else {
-            uint8_t prev = zt[z].state;
-            if (prev == ZS_EMPTY) { g_active_zones++; g_open_zones++; zt[z].state = ZS_IMP_OPEN; }
-            else if (prev == ZS_CLOSED) { g_open_zones++; zt[z].state = ZS_IMP_OPEN; }
-            zt[z].wp = new_wp; zt[z].written_end = new_wp;
-        }
-    }
-    if (g_cur_is_append) {
-        ((uint32_t *)(SQE_SRAM_BASE + (slot_id << 6)))[0x20 / 4] = (uint32_t)(g_wr_slba & 0xFFFFFFFFu);
-        ((volatile uint32_t *)CQE_DW1_ADDR)[slot_id]             = (uint32_t)(g_wr_slba >> 32);
-    }
-    zns_complete_slot(slot_id, g_cur_is_q2);
-    g_io_busy = 0u;
-    zns_pump_queue();
+    FW_HOST_DMA_FREE(slot_id);
+    g_nand.op                 = NAND_OP_WRITE;
+    g_nand.slot_id            = slot_id;
+    g_nand.slba               = g_wr_slba;
+    g_nand.nlba_total         = g_wr_nlba;
+    g_nand.lba_done           = 0u;
+    g_nand.err_st             = 0u;
+    g_nand.wr_flushing_active = 0u;
+    mb->dbg_nand_op           = NAND_OP_WRITE;
+    kick_next_nand_write();
 }
 
 static int zone_matches_zrasf(uint8_t zs, uint32_t zrasf) {
@@ -7858,100 +7568,46 @@ static int handle_zone_mgmt_send(uint32_t *sqe, uint32_t slot_id) {
 
 static void zns_start_read_chunk(uint32_t slot_id) {
     volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
-    struct zone_state *zt = (struct zone_state *)ZONE_TABLE_ADDR;
     uint32_t rem   = g_rd_nlba - g_rd_off;
     uint32_t win   = g_cur_win;
     uint32_t chunk = (rem > win) ? win : rem;
-    uint64_t slba  = g_rd_slba + (uint64_t)g_rd_off;
-
-    if (mb->nand_mode) {
-        g_nand.op         = NAND_OP_READ;
-        g_nand.slot_id    = slot_id;
-        g_nand.slba       = slba;
-        g_nand.nlba_total = chunk;
-        g_nand.lba_done   = 0u;
-        g_nand.err_st     = 0u;
-        mb->dbg_nand_op   = NAND_OP_READ;
-        mb->dbg_rd_off    = g_rd_off;
-        kick_next_nand_read();
-        return;
-    }
-
-    for (uint32_t i = 0; i < chunk; i++) {
-        uint32_t dst = FW_HOST_DMA_GETBUF(slot_id, i);
-        uint64_t lba = slba + (uint64_t)i;
-        uint32_t z   = (uint32_t)(lba >> ZNS_ZONE_SHIFT);
-        if (z < ZNS_NUM_ZONES && lba < zt[z].written_end && lba < RAM_BACKING_LBAS) {
-            fast_copy_to_host_4k(dst, RAM_BACKING_ADDR + ((uint32_t)lba << 12), slot_id);
-        } else {
-            fast_zero_to_host_4k(dst, slot_id);
-        }
-    }
-
-    g_t_dma_start = gfrc_lo();
-    FW_REG_DMA_CB((uint32_t)zns_read_chunk_done_cb, slot_id);
-    FW_HOST_DMA_XFER(slot_id, g_rd_off);
+    g_nand.op         = NAND_OP_READ;
+    g_nand.slot_id    = slot_id;
+    g_nand.slba       = g_rd_slba + (uint64_t)g_rd_off;
+    g_nand.nlba_total = chunk;
+    g_nand.lba_done   = 0u;
+    g_nand.err_st     = 0u;
+    mb->dbg_nand_op   = NAND_OP_READ;
+    mb->dbg_rd_off    = g_rd_off;
+    kick_next_nand_read();
 }
 
 static int handle_read(uint32_t *sqe, uint32_t slot_id) {
     volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
     struct zone_state *zt = (struct zone_state *)ZONE_TABLE_ADDR;
     mb->read_cnt++;
-
     uint64_t slba = ((uint64_t)sqe[3] << 32) | (uint64_t)sqe[2];
     uint32_t nlb  = (sqe[4] & 0xFFFFu) + 1u;
-    if (slba >= ZNS_TOTAL_LBAS || (uint64_t)nlb > (ZNS_TOTAL_LBAS - slba)) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_LBA_RANGE;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
-    }
-    if (nlb > ZNS_MAX_NLB) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INVALID_FIELD;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
-    }
-    uint32_t z = (uint32_t)(slba >> ZNS_ZONE_SHIFT);
-    if (z != (uint32_t)((slba + (uint64_t)nlb - 1u) >> ZNS_ZONE_SHIFT)) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_BOUNDARY_ERR;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
-    }
-    if (zt[z].state == ZS_OFFLINE) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_IS_OFFLINE;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
-    }
-
+    uint16_t sc = 0u;
+    uint32_t z  = (uint32_t)(slba >> ZNS_ZONE_SHIFT);
     uint32_t nbytes = nlb << 12;
-    if (nbytes > 8192u && (mb->last_prp1_lo & 0xFFFu) != 0u) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INVALID_FIELD;
-        zns_complete_slot(slot_id, g_cur_is_q2);
+    if (slba >= ZNS_TOTAL_LBAS || (uint64_t)nlb > (ZNS_TOTAL_LBAS - slba)) sc = NVME_SC_LBA_RANGE;
+    else if (nlb > ZNS_MAX_NLB || (nbytes > 8192u && (mb->last_prp1_lo & 0xFFFu) != 0u)) sc = NVME_SC_INVALID_FIELD;
+    else if (z != (uint32_t)((slba + (uint64_t)nlb - 1u) >> ZNS_ZONE_SHIFT)) sc = NVME_SC_ZONE_BOUNDARY_ERR;
+    else if (zt[z].state == ZS_OFFLINE) sc = NVME_SC_ZONE_IS_OFFLINE;
+    if (sc != 0u) { zns_fail_slot_one(slot_id, g_cur_is_q2, sc); return 0; }
+    uint32_t win = get_dma_win_pages();
+    uint32_t alloc_pgs = (nlb < win) ? nlb : win;
+    if (alloc_pgs < 2u) alloc_pgs = 2u;
+    sqe[0x28 / 4] = nbytes;
+    if (!FW_HOST_DMA_ALLOC(slot_id, alloc_pgs << 12, nbytes)) {
+        zns_fail_slot_one(slot_id, g_cur_is_q2, NVME_SC_INTERNAL_ERROR);
         return 0;
     }
-    uint32_t win = get_dma_win_pages();
-    if (!mb->nand_mode || nlb > win) {
-        uint32_t alloc_pgs = (nlb < win) ? nlb : win;
-        if (alloc_pgs < 2u) alloc_pgs = 2u;
-        sqe[0x28 / 4] = nbytes;
-        if (!FW_HOST_DMA_ALLOC(slot_id, alloc_pgs << 12, nbytes)) {
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INTERNAL_ERROR;
-            zns_complete_slot(slot_id, g_cur_is_q2);
-            return 0;
-        }
-    }
-
     g_cur_win = win;
     g_rd_slba = slba;
     g_rd_nlba = nlb;
     g_rd_off  = 0u;
-    g_rd_batch[0].slot_id     = (uint16_t)slot_id;
-    g_rd_batch[0].is_q2       = (uint8_t)g_cur_is_q2;
-    g_rd_batch[0].err_st      = 0u;
-    g_rd_batch[0].buf_lba_off = 0u;
-    g_rd_batch[0].slba        = slba;
-    g_rd_batch[0].nlb         = nlb;
-    g_rd_batch_cnt            = 1u;
-    g_rd_batch_dma_idx        = 0u;
     zns_start_read_chunk(slot_id);
     return 1;
 }
@@ -7972,124 +7628,45 @@ static int handle_write(uint32_t *sqe, uint32_t slot_id, int is_append) {
     volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
     struct zone_state *zt = (struct zone_state *)ZONE_TABLE_ADDR;
     mb->write_cnt++;
-
     uint64_t slba = ((uint64_t)sqe[3] << 32) | (uint64_t)sqe[2];
     uint32_t nlb  = (sqe[4] & 0xFFFFu) + 1u;
     g_cur_is_fua  = ((sqe[4] & 0x40000000u) != 0u) ? 1u : 0u;
-
-    if (slba >= ZNS_TOTAL_LBAS) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_LBA_RANGE;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
-    }
-    if (nlb > ZNS_MAX_NLB) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INVALID_FIELD;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
-    }
-
     uint32_t z       = (uint32_t)(slba >> ZNS_ZONE_SHIFT);
     uint64_t zslba   = (uint64_t)z << ZNS_ZONE_SHIFT;
     uint64_t end_lba = zslba + (uint64_t)ZNS_ZONE_LBAS;
-
-    if (zt[z].state == ZS_OFFLINE) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_IS_OFFLINE;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
+    uint32_t nbytes  = nlb << 12;
+    uint16_t sc = 0u;
+    if (slba >= ZNS_TOTAL_LBAS) sc = NVME_SC_LBA_RANGE;
+    else if (nlb > ZNS_MAX_NLB || (nbytes > 8192u && (mb->last_prp1_lo & 0xFFFu) != 0u)) sc = NVME_SC_INVALID_FIELD;
+    else if (zt[z].state == ZS_OFFLINE) sc = NVME_SC_ZONE_IS_OFFLINE;
+    else if (is_append && slba != zslba) sc = NVME_SC_INVALID_FIELD;
+    else if (zt[z].state == ZS_FULL || zt[z].wp >= end_lba) sc = NVME_SC_ZONE_IS_FULL;
+    else if (!is_append && slba != zt[z].wp) sc = NVME_SC_ZONE_INVALID_WRITE;
+    else {
+        if (is_append) slba = zt[z].wp;
+        if ((uint64_t)nlb > (end_lba - slba)) sc = NVME_SC_ZONE_BOUNDARY_ERR;
+        else if (zt[z].state == ZS_EMPTY && g_active_zones >= ZNS_OPEN_BUFS) sc = NVME_SC_ZONE_TOO_MANY_ACT;
+        else if ((zt[z].state == ZS_EMPTY || zt[z].state == ZS_CLOSED) && g_open_zones >= ZNS_OPEN_BUFS) sc = NVME_SC_ZONE_TOO_MANY_OPEN;
+        else if (!mb->nand_mode && (slba + (uint64_t)nlb) > (uint64_t)RAM_BACKING_LBAS) sc = NVME_SC_WRITE_FAULT;
     }
-
-    if (is_append) {
-        if (slba != zslba) {
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INVALID_FIELD;
-            zns_complete_slot(slot_id, g_cur_is_q2);
-            return 0;
-        }
-        if (zt[z].state == ZS_FULL || zt[z].wp >= end_lba) {
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_IS_FULL;
-            zns_complete_slot(slot_id, g_cur_is_q2);
-            return 0;
-        }
-        slba = zt[z].wp;
-        if ((uint64_t)nlb > (end_lba - slba)) {
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_BOUNDARY_ERR;
-            zns_complete_slot(slot_id, g_cur_is_q2);
-            return 0;
-        }
-    } else {
-        if (zt[z].state == ZS_FULL || zt[z].wp >= end_lba) {
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_IS_FULL;
-            zns_complete_slot(slot_id, g_cur_is_q2);
-            return 0;
-        }
-        if (slba != zt[z].wp) {
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_INVALID_WRITE;
-            zns_complete_slot(slot_id, g_cur_is_q2);
-            return 0;
-        }
-        if ((uint64_t)nlb > (end_lba - slba)) {
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_BOUNDARY_ERR;
-            zns_complete_slot(slot_id, g_cur_is_q2);
-            return 0;
-        }
-    }
-
-    /* Enforce MAR / MOR limits before implicitly opening a zone */
-    if (zt[z].state == ZS_EMPTY) {
-        if (g_active_zones >= ZNS_OPEN_BUFS) {
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_TOO_MANY_ACT;
-            zns_complete_slot(slot_id, g_cur_is_q2);
-            return 0;
-        }
-        if (g_open_zones >= ZNS_OPEN_BUFS) {
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_TOO_MANY_OPEN;
-            zns_complete_slot(slot_id, g_cur_is_q2);
-            return 0;
-        }
-    } else if (zt[z].state == ZS_CLOSED && g_open_zones >= ZNS_OPEN_BUFS) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_ZONE_TOO_MANY_OPEN;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
-    }
-
-    if (!mb->nand_mode && (slba + (uint64_t)nlb) > (uint64_t)RAM_BACKING_LBAS) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_WRITE_FAULT;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
-    }
-
-    uint32_t nbytes = nlb << 12;
-    if (nbytes > 8192u && (mb->last_prp1_lo & 0xFFFu) != 0u) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INVALID_FIELD;
-        zns_complete_slot(slot_id, g_cur_is_q2);
-        return 0;
-    }
+    if (sc != 0u) { zns_fail_slot_one(slot_id, g_cur_is_q2, sc); return 0; }
     uint32_t win       = get_dma_win_pages();
     uint32_t alloc_pgs = (nlb < win) ? nlb : win;
     if (alloc_pgs < 2u) alloc_pgs = 2u;
     sqe[0x28 / 4] = nbytes;
     if (!FW_HOST_DMA_ALLOC(slot_id, alloc_pgs << 12, nbytes)) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INTERNAL_ERROR;
-        zns_complete_slot(slot_id, g_cur_is_q2);
+        zns_fail_slot_one(slot_id, g_cur_is_q2, NVME_SC_INTERNAL_ERROR);
         return 0;
     }
-
     g_cur_win                 = win;
     g_wr_slba                 = slba;
     g_wr_nlba                 = nlb;
     g_wr_off                  = 0u;
-    g_wr_batch[0].slot_id     = (uint16_t)slot_id;
-    g_wr_batch[0].is_q2       = (uint8_t)g_cur_is_q2;
-    g_wr_batch[0].is_append   = (uint8_t)(is_append ? 1u : 0u);
-    g_wr_batch[0].slba        = slba;
-    g_wr_batch[0].nlb         = nlb;
-    g_wr_batch[0].buf_lba_off = 0u;
-    g_wr_batch_cnt            = 1u;
-    g_wr_batch_idx            = 0u;
     zns_start_write_chunk(slot_id);
     return 1;
 }
 
-static int zns_start_slot(uint32_t slot_id, uint32_t is_q2) {
+static __attribute__((noinline)) int zns_start_slot(uint32_t slot_id, uint32_t is_q2) {
     uint32_t *sqe = (uint32_t *)(SQE_SRAM_BASE + (slot_id << 6));
     volatile struct zns_mailbox *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
     uint32_t dw0    = sqe[0];
@@ -8119,20 +7696,8 @@ static int zns_start_slot(uint32_t slot_id, uint32_t is_q2) {
     *(uint16_t *)((uint8_t *)sqe + 0x24) = 0u;
     *(uint8_t *)(ERR_LOG_BASE + slot_id * 0x14u + 0x10u) = 0u;
 
-    if (nsid != 1u) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INVALID_NS;
-        zns_complete_slot(slot_id, is_q2);
-        return 0;
-    }
-
-    if (mb->dry_run) {
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = (opcode == 0x01u || opcode == 0x02u || opcode == 0x00u ||
-                                                opcode == 0x79u || opcode == 0x7Au || opcode == 0x7Du)
-                                               ? NVME_SC_INTERNAL_ERROR : NVME_SC_INVALID_OPCODE;
-        zns_complete_slot(slot_id, is_q2);
-        return 0;
-    }
-
+    if (nsid != 1u) { zns_fail_slot_one(slot_id, is_q2, NVME_SC_INVALID_NS); return 0; }
+    if (mb->dry_run) { zns_fail_slot_one(slot_id, is_q2, NVME_SC_INTERNAL_ERROR); return 0; }
     switch (opcode) {
         case 0x00u: return handle_flush(slot_id);
         case 0x01u: return handle_write(sqe, slot_id, 0);
@@ -8142,8 +7707,7 @@ static int zns_start_slot(uint32_t slot_id, uint32_t is_q2) {
         case 0x7Du: return handle_write(sqe, slot_id, 1);
         default:
             mb->other_cnt++;
-            *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INVALID_OPCODE;
-            zns_complete_slot(slot_id, is_q2);
+            zns_fail_slot_one(slot_id, is_q2, NVME_SC_INVALID_OPCODE);
             return 0;
     }
 }
@@ -8193,9 +7757,7 @@ static void zns_pump_queue(void) {
 
 static void zns_enqueue_slot(uint32_t slot_id, uint32_t is_q2) {
     if ((uint32_t)(g_io_tail - g_io_head) >= IO_Q_SIZE) {
-        uint32_t *sqe = (uint32_t *)(SQE_SRAM_BASE + (slot_id << 6));
-        *(uint16_t *)((uint8_t *)sqe + 0x24) = NVME_SC_INTERNAL_ERROR;
-        zns_complete_slot(slot_id, is_q2);
+        zns_fail_slot_one(slot_id, is_q2, NVME_SC_INTERNAL_ERROR);
         return;
     }
     if (is_q2 || ((*(volatile uint32_t *)(SQE_SRAM_BASE + (slot_id << 6))) & 0xFFu) != 0x02u) {
