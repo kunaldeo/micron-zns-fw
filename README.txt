@@ -44,8 +44,9 @@ Capabilities
 - SMART/Thermal:  LID 0x02 / 0x06 with live non-blocking ASIC PVT ADC +
                   live PCB I2C sensors, Composite=max(ASIC,PCB), 3-level
                   closed-loop HCTM throttling (TMT1 72C / TMT2 77C / CRIT
-                  85C, 3C hysteresis), Warning/Critical temp timers, spare
-                  pool, wear, and 64-bit I/O counters; smartctl -a exits 0.
+                  85C, 3C hysteresis), and WAL-persisted lifetime counters
+                  (TBW, reads, commands, busy time, power cycles, power-on
+                  hours, unsafe shutdowns, wear, spare, thermal timers).
 - Measured speed: up to 6.02 GB/s (5.93 GB/s QD64 raw QLC; 1.80 GB/s cold
                   buffered XFS read; 1.14 GB/s cold 4 GiB SHA-256) via HS1
                   Auto-PRP + SRAM rings + default NO-07E0 fast NFC; 2.90 GB/s

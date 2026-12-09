@@ -177,6 +177,7 @@ extern void _unhook_entry(void);
 #define WAL_MAX_REFS_INLINE   1900u
 #define ZMAP_VERSION          2u           /* v2: 96-die (16 GiB) wide-zone geometry */
 #define WAL_VERSION           2u
+#define WAL_SMART_MAGIC       0x534D5432u  /* "SMT2" backward-compatible SMART tail in wal_manifest_page */
 #define ZMAP_BMAP_BYTES       1373184u     /* 1,788 x 384 x 2 B = exact same 84 pages! */
 #define ZMAP_BMAP_PAGES       84u          /* 84 x 16,384 = 1,376,256 B (last 3,072 B zero-padded) */
 #define ZMAP_SPARE_SLOT       84u          /* Page 84 (ch=4,npg=10) = ZMAP_SPARE_ADDR */
@@ -327,7 +328,8 @@ struct zns_thermal_state {
     uint32_t uptime_secs;      /* Monotonic uptime seconds since load (Power On Hours = /3600) */
     int32_t  test_override_c;  /* 0 = real sensors; 1..125 = simulated temp for live throttle test */
     uint32_t last_raw_adc;     /* Latest 12-bit raw PVT ADC word from 0xa5000018 */
-    uint32_t rsv;
+    uint32_t busy_secs;        /* Cumulative controller I/O busy seconds (NVMe SMART offset 96 = /60) */
+    uint32_t base_media_errs;  /* Persisted lifetime media/integrity errors (NVMe SMART offset 160 & 176) */
 };
 
 static inline void smart_add_rd_lbas(uint32_t nlb) {
@@ -713,6 +715,33 @@ struct wal_data_ref {
     uint8_t  pad;
 };
 
+struct wal_smart_snap {
+    uint32_t magic;            /* 0x534D5432 "SMT2" */
+    uint32_t power_cycles;
+    uint32_t unsafe_shutdowns;
+    uint32_t media_errors;
+    uint64_t rd_lbas;
+    uint64_t wr_lbas;
+    uint64_t rd_cmds;
+    uint64_t wr_cmds;
+    uint64_t erases;
+    uint32_t uptime_secs;
+    uint32_t busy_secs;
+    uint32_t warn_secs;
+    uint32_t crit_secs;
+    uint32_t tmt1_trans;
+    uint32_t tmt2_trans;
+    uint32_t tmt1_secs;
+    uint32_t tmt2_secs;
+    uint32_t total_remaps;
+    uint16_t init_min_spare;
+    uint16_t cur_min_spare;
+    int16_t  peak_asic_c;
+    int16_t  peak_board_c;
+    uint32_t rsv;
+};
+_Static_assert(sizeof(struct wal_smart_snap) == 104u, "wal_smart_snap must fit exact 104-byte wal_manifest_page tail");
+
 struct wal_manifest_page {
     uint32_t magic;
     uint32_t version;
@@ -729,8 +758,9 @@ struct wal_manifest_page {
     uint32_t rsvd;
     struct wal_zone_entry zones[WAL_MAX_ZONES_INLINE];
     struct wal_data_ref   refs[WAL_MAX_REFS_INLINE];
-    uint8_t               pad[16384u - 56u - (WAL_MAX_ZONES_INLINE * 16u) - (WAL_MAX_REFS_INLINE * 8u)];
+    struct wal_smart_snap smart;
 };
+_Static_assert(sizeof(struct wal_manifest_page) == 16384u, "wal_manifest_page must be exactly 16 KiB");
 
 #define WAL_ST_IDLE           0u
 #define WAL_ST_ERASE          1u
@@ -803,6 +833,7 @@ static uint32_t          g_therm_adc_t0;      /* gfrc_lo() at ADC strobe/wait st
 static uint32_t          g_therm_last_s20;    /* (FW_GET_GFRC() >> 20) of last 1 Hz tick */
 static uint32_t          g_therm_last_ok_s20; /* s20 timestamp of last valid ADC sample */
 static uint32_t          g_therm_call_div;    /* cheap power-of-2 poll divider in hot I/O */
+static uint32_t          g_therm_last_io_cnt; /* previous g_io_cnt_sram for Controller Busy Time */
 static volatile uint32_t g_p6_rd_pending;
 static volatile uint32_t g_p6_rd_retry_active;
 static volatile uint32_t g_p6_rd_retry_cnt;
@@ -1139,6 +1170,11 @@ static __attribute__((noinline)) void zns_thermal_eval(volatile struct zns_therm
 
     if (elapsed_s > 0u) {
         th->uptime_secs += elapsed_s;
+        if (g_io_cnt_sram != g_therm_last_io_cnt || g_p6_rd_active != 0u ||
+            g_p6_wr_pending != 0u || g_p6_wr_hs1_cnt != 0u) {
+            th->busy_secs += elapsed_s;
+            g_therm_last_io_cnt = g_io_cnt_sram;
+        }
         if (lvl == 1u) th->tmt1_secs += elapsed_s;
         if (lvl >= 2u) { th->tmt2_secs += elapsed_s; th->warn_secs += elapsed_s; }
         if (lvl >= 3u) th->crit_secs += elapsed_s;
@@ -1897,9 +1933,9 @@ static void kick_next_lazy_erase(void) {
     kick_next_nand_write();
 }
 
-static inline uint32_t get_wr_pipe_cap(void) {
+static __attribute__((noinline)) uint32_t get_wr_pipe_cap(void) {
     uint32_t c = *(volatile uint32_t *)(BATCH_STATS_ADDR + 24u);
-    if (c == 0u) c = 240u; /* JIT 1-subpage-at-a-time: 1 req_id + 16 BDs + ~1 Pool-1 buf/die -> 240+ concurrent dies! */
+    if (c == 0u) c = 240u;
     if (c > P6_WR_WL_PIPE_MAX) c = P6_WR_WL_PIPE_MAX;
     uint32_t lvl = ((volatile struct zns_thermal_state *)THERMAL_STATE_ADDR)->throttle_lvl;
     if (lvl != 0u) {
@@ -1909,10 +1945,10 @@ static inline uint32_t get_wr_pipe_cap(void) {
     return c;
 }
 
-static inline uint32_t get_rd_pipe_cap(void) {
+static __attribute__((noinline)) uint32_t get_rd_pipe_cap(void) {
     uint32_t c = *(volatile uint32_t *)(BATCH_STATS_ADDR + 28u);
-    if (c == 0u) c = 384u; /* default: 384 concurrent 16 KiB QLC pages across 8 ch (6.0+ GB/s!) */
-    if (c > 416u) c = 416u; /* strict cap below HS3 488 req_id ceiling */
+    if (c == 0u) c = 384u;
+    if (c > 416u) c = 416u;
     uint32_t lvl = ((volatile struct zns_thermal_state *)THERMAL_STATE_ADDR)->throttle_lvl;
     if (lvl != 0u) {
         uint32_t tc = (lvl >= 3u) ? 16u : ((lvl == 2u) ? 64u : 192u);
@@ -4361,7 +4397,73 @@ static void wal_finish_commit(int ok) {
     zns_pump_queue();
 }
 
-static void wal_seal_and_write_manifest(uint32_t rec_type) {
+static __attribute__((noinline)) void smart_snapshot_now(struct wal_smart_snap *ws) {
+    volatile struct zns_mailbox       *mb = (volatile struct zns_mailbox *)MAILBOX_ADDR;
+    volatile struct smart_persist     *sp = (volatile struct smart_persist *)SMART_PERSIST_ADDR;
+    volatile struct zns_thermal_state *th = (volatile struct zns_thermal_state *)THERMAL_STATE_ADDR;
+    smart_flush_rd_lbas();
+    if (g_rd_cnt_sram > mb->read_cnt)  mb->read_cnt  = g_rd_cnt_sram;
+    if (g_wr_cnt_sram > mb->write_cnt) mb->write_cnt = g_wr_cnt_sram;
+    memzero((void *)ws, sizeof(*ws));
+    ws->magic = WAL_SMART_MAGIC;
+    int sp_ok = (sp->magic == SMART_PERSIST_MAGIC);
+    int th_ok = (th->magic == THERMAL_MAGIC);
+    ws->power_cycles     = (uint32_t)(sp_ok ? sp->power_cycles : 1ull);
+    ws->unsafe_shutdowns = (uint32_t)(sp_ok ? sp->unsafe_shutdowns : 0ull);
+    ws->media_errors     = (th_ok ? th->base_media_errs : 0u) + mb->nand_err_cnt;
+    ws->rd_lbas          = (sp_ok ? sp->base_rd_lbas : 0ull) + sp->live_rd_lbas;
+    ws->wr_lbas          = (sp_ok ? sp->base_wr_lbas : 0ull) + sp->live_wr_lbas;
+    ws->rd_cmds          = (sp_ok ? sp->base_rd_cmds : 0ull) + (uint64_t)mb->read_cnt;
+    ws->wr_cmds          = (sp_ok ? sp->base_wr_cmds : 0ull) + (uint64_t)mb->write_cnt;
+    ws->erases           = (sp_ok ? sp->base_erases  : 0ull) + (uint64_t)mb->nand_er_cnt;
+    ws->total_remaps     = sp_ok ? sp->total_remaps : 0u;
+    ws->init_min_spare   = (uint16_t)(sp_ok ? sp->init_min_spare : 100u);
+    ws->cur_min_spare    = (uint16_t)(sp_ok ? sp->cur_min_spare : 100u);
+    if (th_ok) {
+        ws->uptime_secs  = th->uptime_secs;
+        ws->busy_secs    = th->busy_secs;
+        ws->warn_secs    = th->warn_secs;
+        ws->crit_secs    = th->crit_secs;
+        ws->tmt1_trans   = th->tmt1_trans;
+        ws->tmt2_trans   = th->tmt2_trans;
+        ws->tmt1_secs    = th->tmt1_secs;
+        ws->tmt2_secs    = th->tmt2_secs;
+        ws->peak_asic_c  = (int16_t)th->peak_asic_c;
+        ws->peak_board_c = (int16_t)th->peak_board_c;
+    }
+}
+
+static __attribute__((noinline)) void wal_restore_smart(const struct wal_smart_snap *ws) {
+    if (ws->magic != WAL_SMART_MAGIC) return;
+    volatile struct smart_persist     *sp = (volatile struct smart_persist *)SMART_PERSIST_ADDR;
+    volatile struct zns_thermal_state *th = (volatile struct zns_thermal_state *)THERMAL_STATE_ADDR;
+    sp->magic            = SMART_PERSIST_MAGIC;
+    sp->power_cycles     = (uint64_t)ws->power_cycles + 1ull;
+    sp->unsafe_shutdowns = (uint64_t)ws->unsafe_shutdowns;
+    sp->base_rd_lbas     = ws->rd_lbas;
+    sp->base_wr_lbas     = ws->wr_lbas;
+    sp->base_rd_cmds     = ws->rd_cmds;
+    sp->base_wr_cmds     = ws->wr_cmds;
+    sp->base_erases      = ws->erases;
+    sp->total_remaps     = ws->total_remaps;
+    sp->live_rd_lbas     = 0ull;
+    sp->live_wr_lbas     = 0ull;
+    if (th->magic == THERMAL_MAGIC) {
+        th->uptime_secs     = ws->uptime_secs;
+        th->busy_secs       = ws->busy_secs;
+        th->warn_secs       = ws->warn_secs;
+        th->crit_secs       = ws->crit_secs;
+        th->tmt1_trans      = ws->tmt1_trans;
+        th->tmt2_trans      = ws->tmt2_trans;
+        th->tmt1_secs       = ws->tmt1_secs;
+        th->tmt2_secs       = ws->tmt2_secs;
+        th->base_media_errs = ws->media_errors;
+        if ((int32_t)ws->peak_asic_c  > th->peak_asic_c)  th->peak_asic_c  = ws->peak_asic_c;
+        if ((int32_t)ws->peak_board_c > th->peak_board_c) th->peak_board_c = ws->peak_board_c;
+    }
+}
+
+static __attribute__((noinline)) void wal_seal_and_write_manifest(uint32_t rec_type) {
     volatile struct zns_mailbox *mb   = (volatile struct zns_mailbox *)MAILBOX_ADDR;
     volatile struct wal_cfg     *wcfg = (volatile struct wal_cfg *)WAL_CFG_ADDR;
     struct wal_manifest_page    *mf   = (struct wal_manifest_page *)WAL_MANIFEST_BUF;
@@ -4381,11 +4483,13 @@ static void wal_seal_and_write_manifest(uint32_t rec_type) {
     mf->self_slot          = slot;
     mf->prev_manifest_slot = g_wal.prev_mf_slot;
     mf->ckpt_base_slot     = (rec_type == WAL_TYPE_CKPT) ? g_wal.ckpt_base_slot : 0xFFFFFFFFu;
+    if (rec_type == WAL_TYPE_DELTA || rec_type == WAL_TYPE_CKPT) {
+        smart_snapshot_now(&mf->smart);
+    }
     mf->crc32              = 0u;
     mf->rsvd               = (rec_type == WAL_TYPE_DELTA || rec_type == WAL_TYPE_CKPT) ? WAL_FLAG_CLEAN : 0u;
     mf->crc32              = wal_crc32((const uint8_t *)mf, 16384u);
     __asm__ volatile ("dsync" ::: "memory");
-
     if (rec_type != WAL_TYPE_OPEN_INTENT) {
         g_wal.prev_mf_slot = slot;
     }
@@ -6046,6 +6150,9 @@ static void aux_on_hs3_done(uint16_t st, uint8_t raw_st, uint8_t gen, uint32_t t
                     return;
                 }
                 if (g_aux.mf_pass == 0u) {
+                    if (mf->rec_type == WAL_TYPE_DELTA || mf->rec_type == WAL_TYPE_CKPT) {
+                        wal_restore_smart(&mf->smart);
+                    }
                     if (mf->rec_type == WAL_TYPE_DELTA) {
                         for (uint32_t i = 0u; i < mf->n_zones; i++) {
                             uint32_t zf = mf->zones[i].z_and_flags;
@@ -7093,67 +7200,46 @@ uint32_t zns_get_log_page(uint32_t sqe_addr, uint32_t slot_id) {
                 *(uint16_t *)(b + 12) = (uint16_t)(mb->nand_first_err_st & 0xFFFFu);
             }
         } else if (lid == 0x02u) {
-            smart_flush_rd_lbas();
-            if (g_rd_cnt_sram > mb->read_cnt)  mb->read_cnt  = g_rd_cnt_sram;
-            if (g_wr_cnt_sram > mb->write_cnt) mb->write_cnt = g_wr_cnt_sram;
-            volatile struct smart_persist *sp = (volatile struct smart_persist *)SMART_PERSIST_ADDR;
-            volatile struct zns_thermal_state *th = (volatile struct zns_thermal_state *)THERMAL_STATE_ADDR;
-            /* Refresh live ASIC PVT ADC + PCB I2C board sensor + hysteresis thermal throttle (bounded <=5 ms, zero ASSERT) */
             zns_thermal_poll(1);
+            volatile struct zns_thermal_state *th = (volatile struct zns_thermal_state *)THERMAL_STATE_ADDR;
+            struct wal_smart_snap ws;
+            smart_snapshot_now(&ws);
             int32_t asic_c  = (th->magic == THERMAL_MAGIC) ? th->asic_c  : 40;
             int32_t board_c = (th->magic == THERMAL_MAGIC) ? th->board_c : asic_c;
             int32_t comp_c  = (th->magic == THERMAL_MAGIC) ? th->comp_c  : ((asic_c > board_c) ? asic_c : board_c);
-            uint16_t comp_k  = (uint16_t)(comp_c + 273);
-            uint16_t asic_k  = (uint16_t)(asic_c + 273);
-            uint16_t board_k = (uint16_t)(board_c + 273);
-
-            uint32_t avail_spare = 100u;
-            if (sp->magic == SMART_PERSIST_MAGIC && sp->init_min_spare > 0u) {
-                avail_spare = (sp->cur_min_spare * 100u) / sp->init_min_spare;
-                if (avail_spare > 100u) avail_spare = 100u;
-            }
-            uint64_t tot_erases = ((sp->magic == SMART_PERSIST_MAGIC) ? sp->base_erases : 0ull) + (uint64_t)mb->nand_er_cnt;
-            /* 1,788 zones x 384 blks = 686,592 blks/drive; 10 full-drive cycles = 1% of 1000-cycle QLC rating */
-            uint32_t pct_used = ((uint32_t)(tot_erases >> 16)) / 105u;
+            uint16_t comp_k = (uint16_t)(comp_c + 273);
+            uint32_t avail_spare = (ws.init_min_spare > 0u) ? (((uint32_t)ws.cur_min_spare * 100u) / (uint32_t)ws.init_min_spare) : 100u;
+            if (avail_spare > 100u) avail_spare = 100u;
+            uint32_t pct_used = ((uint32_t)(ws.erases >> 16)) / 105u;
             if (pct_used > 100u) pct_used = 100u;
-
             uint8_t crit = 0u;
             if (avail_spare < 10u) crit |= 0x01u;
             if (comp_c >= THERM_TMT2_ON_C || (th->magic == THERMAL_MAGIC && th->throttle_lvl >= 2u)) crit |= 0x02u;
-            if (mb->nand_err_cnt > 0u) crit |= 0x04u;
-
-            uint64_t tot_rd_lbas = ((sp->magic == SMART_PERSIST_MAGIC) ? sp->base_rd_lbas : 0ull) + sp->live_rd_lbas;
-            uint64_t tot_wr_lbas = ((sp->magic == SMART_PERSIST_MAGIC) ? sp->base_wr_lbas : 0ull) + sp->live_wr_lbas;
-            uint64_t tot_rd_cmds = ((sp->magic == SMART_PERSIST_MAGIC) ? sp->base_rd_cmds : 0ull) + (uint64_t)mb->read_cnt;
-            uint64_t tot_wr_cmds = ((sp->magic == SMART_PERSIST_MAGIC) ? sp->base_wr_cmds : 0ull) + (uint64_t)mb->write_cnt;
-            uint64_t du_rd = (tot_rd_lbas > 0ull) ? smart_lbas_to_units(tot_rd_lbas + 124ull) : 0ull;
-            uint64_t du_wr = (tot_wr_lbas > 0ull) ? smart_lbas_to_units(tot_wr_lbas + 124ull) : 0ull;
-
+            if (ws.media_errors > 0u) crit |= 0x04u;
             b[0] = crit;
             b[1] = (uint8_t)(comp_k & 0xFFu);
             b[2] = (uint8_t)(comp_k >> 8);
             b[3] = (uint8_t)avail_spare;
-            b[4] = 10u; /* Available Spare Threshold = 10% */
+            b[4] = 10u;
             b[5] = (uint8_t)pct_used;
-            *(uint64_t *)(b + 32)  = du_rd;
-            *(uint64_t *)(b + 48)  = du_wr;
-            *(uint64_t *)(b + 64)  = tot_rd_cmds;
-            *(uint64_t *)(b + 80)  = tot_wr_cmds;
-            *(uint64_t *)(b + 112) = (sp->magic == SMART_PERSIST_MAGIC) ? sp->power_cycles : 1ull;
-            *(uint64_t *)(b + 128) = (th->magic == THERMAL_MAGIC) ? (uint64_t)(th->uptime_secs / 3600u) : 0ull;
-            *(uint64_t *)(b + 144) = (sp->magic == SMART_PERSIST_MAGIC) ? sp->unsafe_shutdowns : 0ull;
-            *(uint64_t *)(b + 160) = (uint64_t)mb->nand_err_cnt;
-            *(uint64_t *)(b + 176) = (uint64_t)mb->nand_err_cnt;
-            if (th->magic == THERMAL_MAGIC) {
-                *(uint32_t *)(b + 192) = (th->warn_secs > 0u) ? ((th->warn_secs + 59u) / 60u) : 0u;
-                *(uint32_t *)(b + 196) = (th->crit_secs > 0u) ? ((th->crit_secs + 59u) / 60u) : 0u;
-                *(uint32_t *)(b + 216) = th->tmt1_trans;
-                *(uint32_t *)(b + 220) = th->tmt2_trans;
-                *(uint32_t *)(b + 224) = th->tmt1_secs;
-                *(uint32_t *)(b + 228) = th->tmt2_secs;
-            }
-            *(uint16_t *)(b + 200) = asic_k;  /* Temperature Sensor 1: Live Controller ASIC PVT Die */
-            *(uint16_t *)(b + 202) = board_k; /* Temperature Sensor 2: Live PCB / Board I2C */
+            *(uint64_t *)(b + 32)  = (ws.rd_lbas > 0ull) ? smart_lbas_to_units(ws.rd_lbas + 124ull) : 0ull;
+            *(uint64_t *)(b + 48)  = (ws.wr_lbas > 0ull) ? smart_lbas_to_units(ws.wr_lbas + 124ull) : 0ull;
+            *(uint64_t *)(b + 64)  = ws.rd_cmds;
+            *(uint64_t *)(b + 80)  = ws.wr_cmds;
+            *(uint64_t *)(b + 96)  = (uint64_t)(ws.busy_secs / 60u);
+            *(uint64_t *)(b + 112) = (uint64_t)ws.power_cycles;
+            *(uint64_t *)(b + 128) = (uint64_t)(ws.uptime_secs / 3600u);
+            *(uint64_t *)(b + 144) = (uint64_t)ws.unsafe_shutdowns;
+            *(uint64_t *)(b + 160) = (uint64_t)ws.media_errors;
+            *(uint64_t *)(b + 176) = (uint64_t)ws.media_errors;
+            *(uint32_t *)(b + 192) = (ws.warn_secs > 0u) ? ((ws.warn_secs + 59u) / 60u) : 0u;
+            *(uint32_t *)(b + 196) = (ws.crit_secs > 0u) ? ((ws.crit_secs + 59u) / 60u) : 0u;
+            *(uint16_t *)(b + 200) = (uint16_t)(asic_c + 273);
+            *(uint16_t *)(b + 202) = (uint16_t)(board_c + 273);
+            *(uint32_t *)(b + 216) = ws.tmt1_trans;
+            *(uint32_t *)(b + 220) = ws.tmt2_trans;
+            *(uint32_t *)(b + 224) = ws.tmt1_secs;
+            *(uint32_t *)(b + 228) = ws.tmt2_secs;
         } else if (lid == 0x03u) {
             b[0] = 0x01u;
             b[8]  = 'G'; b[9]  = '0'; b[10] = 'Z'; b[11] = 'Z';

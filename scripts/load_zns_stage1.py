@@ -902,18 +902,20 @@ def print_smart_status(fd):
     du_wr = int.from_bytes(b[48:64], "little")
     h_rd = int.from_bytes(b[64:80], "little")
     h_wr = int.from_bytes(b[80:96], "little")
+    busy_m = int.from_bytes(b[96:112], "little")
     pcyc = int.from_bytes(b[112:128], "little")
+    poh = int.from_bytes(b[128:144], "little")
     unsafe = int.from_bytes(b[144:160], "little")
     merr = int.from_bytes(b[160:176], "little")
     warn_m, crit_m, t1_k, t2_k = struct.unpack_from("<IIHH", b, 192)
     tmt1_c, tmt2_c, tmt1_s, tmt2_s = struct.unpack_from("<IIII", b, 216)
     th_extra = ""
     try:
-        th = struct.unpack("<IiiiiiiIIIIIIIIIIiII", mem_read(fd, 0x4220C100, 80))
+        th = struct.unpack("<IiiiiiiIIIIIIIIIIiIII", mem_read(fd, 0x4220C100, 84))
         if th[0] == 0x5448524D:
             lvl_s = ("OK", "TMT1", "TMT2", "CRIT")[min(th[7], 3)]
             th_extra = (
-                f" | peak(ASIC={th[5]}C PCB={th[6]}C) thr={lvl_s} "
+                f" | peak(ASIC={th[5]}C PCB={th[6]}C) thr={lvl_s} up={th[16]}s busy={th[19]}s "
                 f"adc_ok={th[8]} to={th[9]} hctm=({tmt1_c}/{tmt1_s}s,{tmt2_c}/{tmt2_s}s) w/c={warn_m}m/{crit_m}m"
             )
     except Exception:
@@ -922,7 +924,7 @@ def print_smart_status(fd):
         f"  NVMe SMART : crit=0x{crit:02x} temp={comp_k-273}C (ASIC={t1_k-273}C PCB={t2_k-273}C) "
         f"spare={avail_sp}% (thresh={sp_thresh}%) used={pct_used}% "
         f"rd={du_rd*512000/1e9:.3f}GB ({h_rd} cmds) wr={du_wr*512000/1e9:.3f}GB ({h_wr} cmds) "
-        f"pcyc={pcyc} unsafe={unsafe} media_err={merr}{th_extra}"
+        f"pcyc={pcyc} poh={poh}h busy={busy_m}m unsafe={unsafe} media_err={merr}{th_extra}"
     )
 
 EM1_P5_RECLAIM_ADDR = 0x20faa914

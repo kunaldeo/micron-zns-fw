@@ -300,10 +300,12 @@ zns_thermal_poll() runs an assert-free, non-blocking 1 Hz state machine in HS0
   >= 85 C    3 (CRIT)    2 passes   16 pages  crit|=0x02 (CCTEMP), crit_secs++
              (exit < 82 C)                    warn_secs++, tmt2_secs++
 
-zns_get_log_page() serves LID 0x01..0x06 (live SMART, spare %, wear %, 64-bit
-read/write units across both HS1 and HS0 paths, host cmd counts, power cycles,
-power-on hours, unsafe shutdowns, media errors, Warning/Critical temp minutes,
-HCTM transition/time counters, and 564-byte LID 0x06 Self-Test Log).
+zns_get_log_page() serves LID 0x01..0x06 with full NVMe 2.0 SMART counters.
+Every WAL DELTA and CKPT manifest embeds a backward-compatible 104-byte
+wal_smart_snap tail (CRC32-covered, zero extra SLC writes) persisting lifetime
+reads, writes, commands, controller busy time, power cycles, power-on hours,
+unsafe shutdowns, erases/wear, media errors, Warning/Critical temp minutes,
+HCTM transition/time counters, and peak temperatures across clean reboots.
 
 scripts/load_zns_stage1.py parses ELF32 .symtab/.strtab in pure Python, guards
 on firmware_rev == G0ZZ0008 and state == live, enables NO-07E0 fast NFC by
