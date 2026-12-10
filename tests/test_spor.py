@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Abrupt Sudden Power-Off Recovery (SPOR) test via RTC S3 power cut.
+"""Unclean host-S3 power-loss (SPOR-like) recovery test via PCIe remove + rtcwake.
 
-Requires explicit --confirm-s3 because it suspends the host machine for 20s to
-cut PCIe slot power to the SSD mid-write (no sync, no umount!).
-
+Note: this exercises an un-synced host S3 PCIe slot power cut (no sync, no
+umount), not a physical mid-transaction hardware power-rail pull (e.g. Quarch).
+Requires explicit --confirm-s3 because it suspends the host machine for 20s.
 Flow:
   1. Verify scratch zone Z is EMPTY and namespace is unmounted.
   2. Write Phase A (64 SWLs = 16 MiB) + fsync() -> acknowledged durable in WAL.
@@ -38,7 +38,7 @@ def pci_addr_for_ctrl(ctrl_dev):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Abrupt S3 power-loss (SPOR) test on an EMPTY scratch zone")
+    ap = argparse.ArgumentParser(description="Unclean host-S3 PCIe power-cut recovery test on an EMPTY scratch zone")
     ap.add_argument("--serial", default=None)
     ap.add_argument("--device", default=None)
     ap.add_argument("--zone", type=int, default=10)

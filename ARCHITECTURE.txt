@@ -90,7 +90,7 @@ NAND:       256 Micron N48R 176-layer 3D QLC/SLC dies (1,024 physical planes:
 2. Read and Write Fast-Path Dataflows
 -------------------------------------
 
-Read path (up to 6.02 GB/s raw QLC / 4.32 GB/s verified C Zoned XFS):
+Read path (6.02 GB/s QD=128 raw QLC / 4.32 GB/s 16-thread cold O_DIRECT XFS):
 
   Host Read (0x02, Q1)
     -> [HS0] pairs 2x128KiB aligned reads -> SRAM batch (0x10073040)
@@ -101,7 +101,7 @@ Read path (up to 6.02 GB/s raw QLC / 4.32 GB/s verified C Zoned XFS):
              HIF DMA -> Host PRPs (HW auto-frees all N BDs & Pool-0 bufs)
     -> [HS0] zns_drain_hs1_cq -> smart_add_rd_lbas_fast -> _orig_post_cqe
 
-Write / Zone Append path (1,446 MB/s raw QLC / 935-958 MB/s single-file XFS):
+Write / Zone Append path (1,446 MB/s multi-zone raw QLC / 922-935 MB/s single-file XFS):
 
   Host Write (0x01) / Zone Append (0x7D, Q1 Auto-PRP)
     Note: HS1 FIFO-3 computes host PRP offset = (dw1|dw2) - SQE.SLBA, so HS0

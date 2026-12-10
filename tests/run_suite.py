@@ -10,7 +10,8 @@ Tiers:
                  16 GiB (65,536 SWLs -> ZS_FULL, wl=0..682) mixed & aligned
                  zone closes, non-contiguous factory-bad-block zone verify,
                  and >16 TB high-zone mixed+append verify.
-  spor  (~45 s)  Abrupt unclean S3 power-cut test (requires --confirm-s3).
+  spor  (~35 s)  Unclean host-S3 PCIe slot power-cut test via rtcwake (not a
+                 physical hardware power-rail pull; requires --confirm-s3).
   soak  (manual) Long-running opt-in stress: read-disturb hammer, multi-zone
                  P/E cycling, or cold retention write/verify manifests.
 """

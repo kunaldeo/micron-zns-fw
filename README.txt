@@ -42,6 +42,20 @@ on NAND and recover automatically in ~1.0 s on cold boot.
 See ARCHITECTURE.txt for the hardware memory map, hooks, DMA, and IPC design.
 
 
+Notice and Safety Warning
+-------------------------
+
+- Independent project: not affiliated with, sponsored by, or endorsed by
+  Micron Technology, Inc.  Names such as Micron, Tomcat2, N48R, and G0ZZ0008
+  are used solely descriptively to identify compatible hardware.
+- Experimental, unsupported firmware: this is a third-party runtime provided
+  with no warranty.  Bugs, unexpected power events, or provisioning errors
+  can cause data loss or controller hangs requiring a cold power cycle.
+  First-time provisioning (--fresh-wal) wipes existing zone metadata.  Test
+  on a scratch drive and do not rely on it as the sole copy of irreplaceable
+  data.
+
+
 Capabilities
 ------------
 
@@ -67,17 +81,20 @@ Capabilities
                   85C, 3C hysteresis), and WAL-persisted lifetime counters
                   (TBW, reads, commands, busy time, power cycles, power-on
                   hours, unsafe shutdowns, wear, spare, thermal timers).
-- Measured speed: up to 6.02 GB/s (5.93 GB/s QD64 raw QLC; 1.80 GB/s cold
-                  buffered XFS read; 1.14 GB/s cold 4 GiB SHA-256) via HS1
-                  Auto-PRP + SRAM rings + default NO-07E0 fast NFC; 2.90 GB/s
-                  256-die 4-plane SLC burst; 1,446 MB/s sustained multi-zone
-                  unbuffered direct-to-QLC write (92% of 128-die Tomcat2 NFC
-                  hardware ceiling via EM1 early Pool-1/req_0..2 release +
-                  HS2 inline SRAM sdesc JIT + HS1 FIFO-3 Auto-PRP Write);
-                  922-935 MB/s single-file 4 GiB buffered+fsync (mc/cp) and
-                  877 MB/s direct+sync on Native Linux 7.2 Zoned XFS
-                  (mq-deadline); ~1.0 s cold S3 recovery (8 GiB bit-exact
-                  post-S3 SHA-256, 0 IOMMU faults, 0 HW pool leaks).
+- Measured speed: read: 6.02 GB/s (QD=128 raw QLC), 5.93 GB/s (QD=64 raw
+                  QLC), 4.32 GB/s (16-thread cold O_DIRECT multi-file Zoned
+                  XFS), 2.67 GB/s (QD=1 verified pread), 1.80 GB/s (single-
+                  stream cold buffered Zoned XFS), and 1.14 GB/s (cold 4 GiB
+                  SHA-256) via HS1 Auto-PRP + SRAM rings + default NO-07E0
+                  fast NFC; write: 2.90 GB/s 256-die 4-plane SLC burst,
+                  1,446 MB/s sustained multi-zone unbuffered direct-to-QLC
+                  (92% of 128-die Tomcat2 NFC hardware ceiling via EM1 early
+                  Pool-1/req_0..2 release + HS2 inline SRAM sdesc JIT + HS1
+                  FIFO-3 Auto-PRP Write), 922-935 MB/s single-file 4 GiB
+                  buffered+fsync (mc/cp), and 877 MB/s single-file direct+
+                  sync on Native Linux 7.2 Zoned XFS (mq-deadline); recovery:
+                  ~1.0 s cold S3 recovery (8 GiB bit-exact post-S3 SHA-256,
+                  0 IOMMU faults, 0 HW pool leaks).
 
 
 Layout
@@ -194,12 +211,15 @@ pool leaks and zero new kernel dmesg errors:
                   concurrent R/W + 5 Hz Admin storm:
                     sudo python3 tests/run_suite.py --tier fast
 
-  full (~2-3 m)   fast + full 16 GiB zone close (Deck-0->Deck-1 + wl=682) +
-                  4-zone concurrent MAR=4 multi-zone integrity:
+  full (~1.5-3 m) fast + full 16 GiB mixed and aligned zone closes
+                  (wl=0..682, Deck-0->Deck-1) + factory-bad-block substituted
+                  zone + >16 TB high-zone mixed/append verification:
                     sudo python3 tests/run_suite.py --tier full
 
-  spor (~35 s)    Abrupt mid-write S3 power cut (no sync/umount), verifying
-                  unclean WAL recovery + relocation + 100% bit-exact data:
+  spor (~35 s)    Unclean mid-write host S3 PCIe slot power cut (PCI remove
+                  + rtcwake, no sync/umount; not a physical mid-transaction
+                  power-rail pull), verifying unclean WAL replay, zone
+                  relocation, and bit-exact recovery of flushed data:
                     sudo python3 tests/run_suite.py --tier spor --confirm-s3
 
   soak (~10-15 m) full + 10,000x QLC read-disturb soak + multi-zone cycling:
